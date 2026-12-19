@@ -1,8 +1,8 @@
-# Orbit API Exchange
+# Tross API Exchange
 
 A two-sided API exchange with one scoped gateway key, pay-per-request quotes and prepaid allocations. The default build runs a deterministic text provider and **local simulated settlement**. The deployed Testnet contract is separate. The simulation sends no payments and generates no chain hashes.
 
-[Implementation plan](IMPLEMENTATION_PLAN.md) · [Evidence and gaps](docs/STATUS.md) · [Landing](docs/landing.png) · [Swap](docs/swap.png) · [Route inventory](docs/openapi.json)
+[Implementation plan](IMPLEMENTATION_PLAN.md) · [Evidence and gaps](docs/STATUS.md) · [Landing](docs/landing.png) · [Swap](docs/swap.png) · [Mobile landing](docs/landing-mobile.png) · [Mobile Swap](docs/swap-mobile.png) · [Route inventory](docs/openapi.json)
 
 ## Run locally
 
@@ -12,7 +12,7 @@ Use Node 24, pnpm 10 and a running Docker daemon. Ports 3000, 4000 and 55439 mus
 pnpm install --frozen-lockfile && pnpm dev
 ```
 
-This generates a private local configuration on first launch, starts PostgreSQL 19, applies SQL, launches the API and worker, seeds Atlas and Nova, and serves [Orbit](http://localhost:3000). In development, localhost and 127.0.0.1 work on the configured port. Sign in again if you switch hosts. Keep the database volume and .env together. The vault key is required to decrypt existing records. Use Stellar Wallets Kit with Freighter (Varial) or xBull to sign the Stellar Testnet challenge. For x402 authorization choose Freighter. LOCAL_DEMO controls simulated settlement and sandbox provisioning. Admin access requires the verified wallet matching ADMIN_ADDRESS. Seed and test scripts sign challenges with isolated test identities under .local/wallets. Never expose the local simulator to a public network.
+This generates a private local configuration on first launch, starts PostgreSQL 19, applies SQL, launches the API and worker, seeds Atlas and Nova, and serves [Tross](http://localhost:3000). In development, localhost and 127.0.0.1 work on the configured port. Sign in again if you switch hosts. Keep the database volume and .env together. The vault key is required to decrypt existing records. Use Stellar Wallets Kit with Freighter (Varial) or xBull to sign the Stellar Testnet challenge. For x402 authorization choose Freighter. LOCAL_DEMO controls simulated settlement and sandbox provisioning. Admin access requires the verified wallet matching ADMIN_ADDRESS. Seed and test scripts sign challenges with isolated test identities under .local/wallets. Never expose the local simulator to a public network.
 
 1. Open Swap, click **Connect wallet** and choose a wallet and approve the Testnet challenge and select **Get API credentials**. Save the one-time key privately. No stock or USDC is reserved during setup.
 2. Expand **Test API request**. The simulated 402 challenge asks for explicit approval. The successful fixed price covers the requested bound, even when the actual output is shorter.

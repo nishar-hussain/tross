@@ -1,6 +1,6 @@
 # Stellar API Exchange · End-to-end implementation plan
 
-**Baseline** — Technical PRD v2.0, 19 December 2026 · Empty workspace · Planning only. All milestones and tests are pending. Orbit is a working name.
+**Baseline** — Technical PRD v2.0, 19 December 2026 · Empty workspace · Planning only. All milestones and tests are pending. Tross is a working name.
 
 **Release goal** — Two independent sellers publish enforceable sandbox capacity for one common text model. A second model is discoverable. A buyer configures one scoped key for free, pays for a bounded call via Stellar x402, then buys exclusive capacity via Soroban and uses it three times. A reviewer can reconcile every hold, payment, payout and refund from durable receipts and real Testnet events.
 
