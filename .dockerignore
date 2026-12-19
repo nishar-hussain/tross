@@ -1,0 +1,8 @@
+.env*
+.git
+.local
+**/node_modules
+**/.next
+**/target
+**/generated
+**/test_snapshots

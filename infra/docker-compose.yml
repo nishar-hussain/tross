@@ -1,0 +1,15 @@
+name: orbit-exchange
+services:
+  db:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PGPASSWORD:?run pnpm local:setup}
+      POSTGRES_DB: orbit
+    ports: ["127.0.0.1:55439:5432"]
+    volumes: ["orbit:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d orbit"]
+      interval: 2s
+      retries: 20
+volumes:
+  orbit:

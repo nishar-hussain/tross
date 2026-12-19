@@ -1,0 +1,424 @@
+generator client {
+  provider = "prisma-client"
+  output   = "./generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model allocations {
+  id        String    @id @db.Uuid
+  buyer     String?   @db.Uuid
+  quantity  Decimal?  @db.Decimal(38, 0)
+  remaining Decimal?  @db.Decimal(38, 0)
+  inflight  Decimal?  @default(0) @db.Decimal(38, 0)
+  consumed  Decimal?  @default(0) @db.Decimal(38, 0)
+  released  Decimal?  @default(0) @db.Decimal(38, 0)
+  paid      Decimal?  @default(0) @db.Decimal(38, 0)
+  fees      Decimal?  @default(0) @db.Decimal(38, 0)
+  seq       Int?      @default(0)
+  expires   DateTime? @db.Timestamptz(6)
+  state     String?   @default("PAYMENT_PENDING")
+  users     users?    @relation(fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes    quotes    @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([buyer, state, expires], map: "allocations_owner")
+}
+
+model api_keys {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner          String?         @db.Uuid
+  hash           String?         @unique
+  prefix         String?
+  name           String?
+  profile        String?         @db.Uuid
+  scopes         Json?
+  expires        DateTime?       @db.Timestamptz(6)
+  revoked        Boolean?        @default(false)
+  users          users?          @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  route_profiles route_profiles? @relation(fields: [profile], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  api_requests   api_requests[]
+}
+
+model api_requests {
+  id               String             @id @db.Uuid
+  buyer            String?            @db.Uuid
+  key              String?            @db.Uuid
+  idem             String?
+  digest           String?
+  quote            String?            @db.Uuid
+  state            String?
+  payment          String?
+  created          DateTime?          @default(now()) @db.Timestamptz(6)
+  users            users?             @relation(fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  api_keys         api_keys?          @relation(fields: [key], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes           quotes?            @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  request_attempts request_attempts[]
+  response_cache   response_cache?
+  usage_records    usage_records?
+
+  @@unique([key, idem])
+  @@index([buyer, created(sort: Desc)], map: "request_history")
+  @@index([quote], map: "requests_quote")
+}
+
+model audit_events {
+  id      BigInt    @id @default(autoincrement())
+  actor   String?   @db.Uuid
+  action  String?
+  entity  String?
+  created DateTime? @default(now()) @db.Timestamptz(6)
+}
+
+model auth_challenges {
+  hash    String    @id
+  wallet  String?
+  purpose String?
+  expires DateTime? @db.Timestamptz(6)
+}
+
+model chain_cursor {
+  network String    @id
+  ledger  BigInt?
+  updated DateTime? @db.Timestamptz(6)
+}
+
+model chain_events {
+  tx     String
+  idx    Int
+  ledger BigInt?
+
+  @@id([tx, idx])
+}
+
+model chain_transactions {
+  id       String  @id
+  tx       String? @unique
+  envelope String?
+  state    String?
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model controls {
+  singleton Boolean  @id @default(true)
+  paused    Boolean? @default(false)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model credentials {
+  id           String        @id @db.Uuid
+  owner        String?       @db.Uuid
+  secret       String?
+  identity     String?       @unique
+  status       String?       @default("VERIFIED")
+  quota        Decimal?      @db.Decimal(38, 0)
+  users        users?        @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supply_pools supply_pools?
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model deployment {
+  singleton Boolean @id @default(true)
+  mode      String
+}
+
+model inventory_holds {
+  id           String        @id @db.Uuid
+  pool         String?       @db.Uuid
+  offer        String?       @db.Uuid
+  units        Decimal?      @db.Decimal(38, 0)
+  day          DateTime?     @default(dbgenerated("((now() AT TIME ZONE 'UTC'::text))::date")) @db.Date
+  state        String?       @default("HELD")
+  offers       offers?       @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supply_pools supply_pools? @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model ledger_accounts {
+  id             String           @id
+  ledger_entries ledger_entries[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model ledger_entries {
+  journal         String
+  account         String
+  delta           Decimal?        @db.Decimal(38, 0)
+  ledger_accounts ledger_accounts @relation(fields: [account], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ledger_journals ledger_journals @relation(fields: [journal], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([journal, account])
+}
+
+model ledger_journals {
+  id             String           @id
+  created        DateTime?        @default(now()) @db.Timestamptz(6)
+  ledger_entries ledger_entries[]
+}
+
+model model_prices {
+  model       String
+  version     Int
+  input_rate  BigInt?
+  output_rate BigInt?
+  created     DateTime? @default(now()) @db.Timestamptz(6)
+  models      models    @relation(fields: [model], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([model, version])
+}
+
+model models {
+  id              String            @id
+  model_prices    model_prices[]
+  offers          offers[]
+  provider_models provider_models[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model offer_daily_usage {
+  offer    String   @db.Uuid
+  day      DateTime @db.Date
+  held     Decimal? @default(0) @db.Decimal(38, 0)
+  consumed Decimal? @default(0) @db.Decimal(38, 0)
+  offers   offers   @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([offer, day])
+}
+
+model offer_health {
+  offer    String    @id @db.Uuid
+  history  String?   @default("")
+  ms       Float?
+  failures Int?      @default(0)
+  blocked  DateTime? @db.Timestamptz(6)
+  updated  DateTime? @db.Timestamptz(6)
+  offers   offers    @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model offers {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner             String?             @db.Uuid
+  pool              String?             @db.Uuid
+  model             String?
+  label             String?
+  bps               Int?
+  live              Boolean?
+  bulk              Boolean?
+  minimum           Decimal?            @db.Decimal(38, 0)
+  cap               Decimal?            @db.Decimal(38, 0)
+  expires           DateTime?           @db.Timestamptz(6)
+  status            String?             @default("ACTIVE")
+  created           DateTime?           @default(now()) @db.Timestamptz(6)
+  version           Int?                @default(1)
+  inventory_holds   inventory_holds[]
+  offer_daily_usage offer_daily_usage[]
+  offer_health      offer_health?
+  models            models?             @relation(fields: [model], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users             users?              @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supply_pools      supply_pools?       @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes            quotes[]
+  request_attempts  request_attempts[]
+
+  @@index([model, status, bps], map: "market")
+}
+
+model outbox_jobs {
+  id       String    @id
+  quote    String?   @db.Uuid
+  kind     String?
+  data     Json?
+  state    String?   @default("QUEUED")
+  attempts Int?      @default(0)
+  due      DateTime? @default(now()) @db.Timestamptz(6)
+  quotes   quotes?   @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([state, due], map: "due")
+}
+
+model payment_wallets {
+  owner  String @db.Uuid
+  wallet String
+  users  users  @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([owner, wallet])
+}
+
+model payments {
+  id     String  @id @db.Uuid
+  proof  String? @unique
+  tx     String? @unique
+  state  String?
+  quotes quotes  @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model payouts {
+  id     String   @id
+  quote  String?  @db.Uuid
+  amount Decimal? @db.Decimal(38, 0)
+  tx     String?
+  quotes quotes?  @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([quote], map: "payouts_quote")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model pool_days {
+  pool         String       @db.Uuid
+  day          DateTime     @db.Date
+  held         Decimal?     @default(0) @db.Decimal(38, 0)
+  consumed     Decimal?     @default(0) @db.Decimal(38, 0)
+  supply_pools supply_pools @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([pool, day])
+}
+
+model provider_models {
+  provider  String
+  model     String
+  models    models    @relation(fields: [model], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  providers providers @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([provider, model])
+}
+
+model providers {
+  id              String            @id
+  enabled         Boolean?          @default(true)
+  provider_models provider_models[]
+}
+
+model quotes {
+  id                         String         @id @db.Uuid
+  buyer                      String?        @db.Uuid
+  offer                      String?        @db.Uuid
+  pool                       String?        @db.Uuid
+  seller                     String?        @db.Uuid
+  payer                      String?
+  destination                String?
+  mode                       String?
+  snapshot                   Json?
+  units                      Decimal?       @db.Decimal(38, 0)
+  amount                     Decimal?       @db.Decimal(38, 0)
+  fee                        Decimal?       @db.Decimal(38, 0)
+  expires                    DateTime?      @db.Timestamptz(6)
+  state                      String?        @default("HELD")
+  intent                     String?
+  tx                         String?
+  prepared                   String?
+  original                   String?        @db.Uuid
+  allocations                allocations?
+  api_requests               api_requests[]
+  outbox_jobs                outbox_jobs[]
+  payments                   payments?
+  payouts                    payouts[]
+  users_quotes_buyerTousers  users?         @relation("quotes_buyerTousers", fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  offers                     offers?        @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes                     quotes?        @relation("quotesToquotes", fields: [original], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_quotes               quotes[]       @relation("quotesToquotes")
+  supply_pools               supply_pools?  @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_quotes_sellerTousers users?         @relation("quotes_sellerTousers", fields: [seller], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([buyer, intent])
+  @@index([state, expires], map: "quote_expiry")
+  @@index([pool, state], map: "quote_pool")
+}
+
+model reconciliation {
+  id      BigInt    @id @default(autoincrement())
+  report  Json?
+  created DateTime? @default(now()) @db.Timestamptz(6)
+}
+
+model refunds {
+  id     String   @id
+  quote  String?  @db.Uuid
+  amount Decimal? @db.Decimal(38, 0)
+  tx     String?
+
+  @@index([quote], map: "refunds_quote")
+}
+
+model request_attempts {
+  request      String       @db.Uuid
+  attempt      Int
+  offer        String?      @db.Uuid
+  state        String?
+  created      DateTime?    @default(now()) @db.Timestamptz(6)
+  offers       offers?      @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  api_requests api_requests @relation(fields: [request], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([request, attempt])
+}
+
+model response_cache {
+  request      String       @id @db.Uuid
+  body         String?
+  expires      DateTime?    @default(dbgenerated("(now() + '00:15:00'::interval)")) @db.Timestamptz(6)
+  api_requests api_requests @relation(fields: [request], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model route_profiles {
+  id       String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner    String?    @db.Uuid
+  policy   Json?
+  version  Int?       @default(1)
+  api_keys api_keys[]
+  users    users?     @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model sessions {
+  hash    String    @id
+  owner   String?   @db.Uuid
+  expires DateTime? @db.Timestamptz(6)
+  users   users?    @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model supply_pools {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner           String?           @db.Uuid
+  credential      String?           @unique @db.Uuid
+  capacity        Decimal?          @db.Decimal(38, 0)
+  available       Decimal?          @db.Decimal(38, 0)
+  held            Decimal?          @default(0) @db.Decimal(38, 0)
+  reserved        Decimal?          @default(0) @db.Decimal(38, 0)
+  consumed        Decimal?          @default(0) @db.Decimal(38, 0)
+  expires         DateTime?         @db.Timestamptz(6)
+  approved        Boolean?          @default(false)
+  daily_cap       Decimal?          @db.Decimal(38, 0)
+  inventory_holds inventory_holds[]
+  offers          offers[]
+  pool_days       pool_days[]
+  quotes          quotes[]
+  credentials     credentials?      @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users           users?            @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model usage_records {
+  request      String       @id @db.Uuid
+  input        Int?
+  output       Int?
+  actual       Decimal?     @db.Decimal(38, 0)
+  created      DateTime?    @default(now()) @db.Timestamptz(6)
+  api_requests api_requests @relation(fields: [request], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model users {
+  id                          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet                      String            @unique
+  seller                      Boolean?          @default(false)
+  payout                      String?
+  allocations                 allocations[]
+  api_keys                    api_keys[]
+  api_requests                api_requests[]
+  credentials                 credentials[]
+  offers                      offers[]
+  payment_wallets             payment_wallets[]
+  quotes_quotes_buyerTousers  quotes[]          @relation("quotes_buyerTousers")
+  quotes_quotes_sellerTousers quotes[]          @relation("quotes_sellerTousers")
+  route_profiles              route_profiles[]
+  sessions                    sessions[]
+  supply_pools                supply_pools[]
+}

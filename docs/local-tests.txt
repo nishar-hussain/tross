@@ -1,0 +1,65 @@
+
+> orbit@ test /Users/jaannisharhussain/tross
+> tsx --test scripts/*.test.ts
+
+Routing milliseconds { p50: 1.289625000000001, p95: 1.5651249999999948 }
+✔ integer pricing, caps and rounding (0.468041ms)
+✔ T04–06 exact eligibility and price tolerance (0.331917ms)
+✔ No streaming, arbitrary upstream or parameter passthrough (1.135333ms)
+✔ 1,000 offer routing computation p95 < 100ms (157.962167ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 324.917459
+
+> orbit@ demo /Users/jaannisharhussain/tross
+> tsx scripts/demo.ts
+
+Local simulation passed. 50 concurrent holds, 9 accepted. {
+  unbalanced: '0',
+  stock_mismatches: '0',
+  treasury: '0',
+  escrow: '69999440',
+  pending: '0',
+  unresolved: '0'
+}
+
+> orbit@ test:security /Users/jaannisharhussain/tross
+> tsx scripts/security.ts
+
+SEP-10 replay, network, expiry, client budget, secret redaction and key revocation passed
+
+> orbit@ test:failures /Users/jaannisharhussain/tross
+> tsx scripts/failures.ts
+
+Payer scope, equal-cost fallback, full refund and unknown payment hold passed
+
+> orbit@ test:ambiguity /Users/jaannisharhussain/tross
+> tsx scripts/ambiguity.ts
+
+Unclassified vault failure is held for review, refund confirmed, no redispatch
+
+> orbit@ test:e2e /Users/jaannisharhussain/tross
+> tsx scripts/browser.ts
+
+Desktop seller, mobile buyer and both local payment flows passed
+
+> orbit@ reconcile /Users/jaannisharhussain/tross
+> tsx scripts/reconcile.ts
+
+{
+  simulation: true,
+  report: {
+    unbalanced: '0',
+    stock_mismatches: '0',
+    treasury: '0',
+    escrow: '139998880',
+    pending: '0',
+    unresolved: '0'
+  },
+  mismatches: []
+}

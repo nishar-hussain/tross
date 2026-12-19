@@ -1,0 +1,13 @@
+import { readFileSync } from "node:fs";
+import { pool, demo, env, guard } from "./index.ts";
+await pool.query(
+  "begin;" +
+    readFileSync(new URL("./schema.sql", import.meta.url), "utf8") +
+    ";commit",
+);
+await pool.query(
+  "insert into deployment(mode) values($1) on conflict do nothing",
+  [demo ? "LOCAL" : "stellar:testnet:" + env.CAPACITY_ESCROW_CONTRACT_ID],
+);
+await guard();
+await pool.end();

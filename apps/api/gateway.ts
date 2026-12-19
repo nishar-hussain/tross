@@ -1,0 +1,391 @@
+import { StrKey } from "@stellar/stellar-sdk";
+import type { Request, Response } from "express";
+import { randomUUID } from "node:crypto";
+import { encodePaymentResponseHeader } from "@x402/core/http";
+import { db, demo, transaction } from "../../packages/database/index.ts";
+import { check, chat, Fault, uuid } from "../../packages/shared/core.ts";
+import {
+  estimate,
+  execute,
+  hash,
+  seal,
+  open,
+} from "../../packages/providers/index.ts";
+import { challenge, verify, settle } from "../../packages/stellar/index.ts";
+import { reserve, holdAllocation, commit } from "./market.ts";
+import { journal, enqueue } from "./accounting.ts";
+export async function gateway(req: Request, res: Response) {
+  const body = chat.parse(req.body),
+    mode = req.get("X-API-Payment-Mode"),
+    allocation = req.get("X-Allocation-ID"),
+    idem = req.get("Idempotency-Key"),
+    proof = req.get("PAYMENT-SIGNATURE"),
+    profile = req.get("X-Route-Profile-ID");
+  check(mode === "x402" || mode === "allocation", 422, "MODE_REQUIRED");
+  check(idem && idem.length <= 160, 422, "IDEMPOTENCY_REQUIRED");
+  const input = estimate(body.messages),
+    bearer = req.get("authorization") || "";
+  check(bearer.startsWith("Bearer "), 401, "INVALID_KEY");
+  const digest = hash(
+    JSON.stringify([body, mode, allocation, profile, req.get("X-Payer")]),
+  );
+  let { r, q, cached } = await transaction(async (d) => {
+    const k = await d.one(
+      "select k.*,u.wallet from api_keys k join users u on u.id=k.owner where k.hash=$1 and not revoked and (expires is null or expires>now()) for update of k",
+      hash(bearer.slice(7)),
+    );
+    check(k && StrKey.isValidEd25519PublicKey(k.wallet), 401, "INVALID_KEY");
+    const scopes = k.scopes;
+    check(
+      (!scopes.models || scopes.models.includes(body.model)) &&
+        (!scopes.mode || scopes.mode === "both" || mode === scopes.mode),
+    );
+    const old = await d.one(
+      "select * from api_requests where key=$1 and idem=$2",
+      k.id,
+      idem,
+    );
+    if (old) {
+      check(old.digest === digest, 409, "PAYLOAD_CHANGED");
+      const cache = await d.one(
+        "select body from response_cache where request=$1 and expires>now()",
+        old.id,
+      );
+      return {
+        r: old,
+        q: await d.one("select * from quotes where id=$1", old.quote),
+        cached: cache && JSON.parse(open(cache.body, old.id)),
+      };
+    }
+    check(!proof, 409, "QUOTE_REQUIRED");
+    const count = await d.one(
+      "select count(*) today,count(*) filter(where created>now()-interval '1 minute') recent from api_requests where key=$1 and created>=current_date",
+      k.id,
+    );
+    check(
+      count.recent < 10 && count.today < (scopes.daily ?? 1000),
+      429,
+      "RATE_LIMIT",
+    );
+    const route = profile || k.profile;
+    const saved =
+      route &&
+      (await d.one(
+        "select policy from route_profiles where owner=$1 and id=$2",
+        k.owner,
+        uuid.parse(route),
+      ));
+    check(!route || saved);
+    const policy = saved?.policy || {};
+    const id = randomUUID(),
+      payer = req.get("X-Payer") || k.wallet;
+    check(
+      payer === k.wallet ||
+        (await d.one(
+          "select 1 from payment_wallets where owner=$1 and wallet=$2",
+          k.owner,
+          payer,
+        )),
+    );
+    let q;
+    if (mode === "allocation") {
+      check(!scopes.allocations || scopes.allocations.includes(allocation));
+      q = await holdAllocation(
+        d,
+        uuid.parse(allocation),
+        k.owner,
+        body.model,
+        input,
+        body.max_tokens,
+        id,
+      );
+      check(
+        (!policy.model || policy.model === body.model) &&
+          (!policy.allowedProviders ||
+            policy.allowedProviders.includes(q.snapshot.provider)) &&
+          !policy.blockedProviders?.includes(q.snapshot.provider),
+      );
+    } else
+      q = await reserve(
+        d,
+        { id: k.owner, wallet: k.wallet },
+        { ...policy, ...body.routing, model: body.model },
+        input,
+        body.max_tokens,
+        undefined,
+        undefined,
+        [policy, scopes],
+        payer,
+      );
+    const r = await d.one(
+      "insert into api_requests values($1,$2,$3,$4,$5,$6,$7,$8) returning *",
+      id,
+      k.owner,
+      k.id,
+      idem,
+      digest,
+      q.id,
+      mode === "x402" ? "QUOTED" : "ALLOCATION_HELD",
+      mode === "x402" ? "UNPAID" : "PREPAID",
+    );
+    return { r, q, cached: null };
+  });
+  res.set("X-Request-ID", r.id);
+  if (r.state === "SUCCEEDED")
+    return res.json(
+      cached || {
+        requestId: r.id,
+        state: r.state,
+        payment: r.payment,
+        cacheExpired: true,
+      },
+    );
+  if (mode === "x402") {
+    check(
+      (r.state !== "EXPIRED" && q.expires > new Date()) ||
+        (q.state !== "HELD" && q.state !== "EXPIRED"),
+      410,
+      "EXPIRED",
+    );
+    check(
+      r.state === "QUOTED" && q.state === "HELD",
+      409,
+      "IN_FLIGHT_OR_CLOSED",
+    );
+    res.set("X-Quote-ID", q.id);
+    if (!proof) {
+      if (!demo) res.set("PAYMENT-REQUIRED", challenge(q));
+      return res.status(402).json({
+        error: {
+          code: "PAYMENT_REQUIRED",
+          message: "Authorize fixed request",
+          retryable: true,
+          request_id: r.id,
+        },
+        quoteId: q.id,
+        amount: q.amount,
+        offer: q.snapshot.label,
+        expires: q.expires,
+        simulation: demo,
+      });
+    }
+    check(req.get("X-Quote-ID") === q.id);
+    const verified = await verify(q, proof);
+    await transaction(async (d) => {
+      check(
+        await d.one(
+          "update quotes set state='PAYMENT_PENDING' where id=$1 and state='HELD' and expires>now() returning id",
+          q.id,
+        ),
+        409,
+        "QUOTE_UNAVAILABLE",
+      );
+      await d.rows(
+        "insert into payments(id,proof,state) values($1,$2,'SUBMITTED')",
+        q.id,
+        verified.digest,
+      );
+    });
+    const result = await settle(q, verified.payload);
+    await transaction(async (d) => {
+      await d.rows("update payments set state='CONFIRMED' where id=$1", q.id);
+      await d.rows(
+        "update quotes set state='COMMITTED',tx=$2 where id=$1",
+        q.id,
+        result?.transaction,
+      );
+      await d.rows(
+        "update api_requests set state='PAID',payment='PAID' where id=$1",
+        r.id,
+      );
+      await journal(d, "PAY:" + q.id, "treasury", "unearned:" + q.id, q.amount);
+    });
+    if (result) {
+      res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(result));
+      q.tx = result.transaction;
+    }
+  } else check(r.state === "ALLOCATION_HELD", 409, "IN_FLIGHT_OR_CLOSED");
+  await transaction(async (d) => {
+    check(
+      await d.one(
+        "update api_requests set state='EXECUTING' where id=$1 and state in ('PAID','ALLOCATION_HELD') returning id",
+        r.id,
+      ),
+      409,
+      "IN_FLIGHT",
+    );
+    await d.rows(
+      "insert into request_attempts values($1,1,$2,'EXECUTING')",
+      r.id,
+      q.offer,
+    );
+  });
+  const start = Date.now();
+  let attempt = 1;
+  async function dispatch() {
+    try {
+      return await execute(q.snapshot, body.messages, body.max_tokens);
+    } catch (error) {
+      if (!(error instanceof Fault) || mode !== "x402") throw error;
+      await db.rows("update offers set status='PAUSED' where pool=$1", q.pool);
+      const policy = q.snapshot.policy;
+      if (
+        !policy ||
+        policy.fallback === false ||
+        (policy.objective === "MANUAL" && !policy.fallback)
+      )
+        throw error;
+      const alternative = await transaction(async (d) => {
+        await commit(d, q, r.id, "0");
+        const limits = q.snapshot.limits.map((l: any) => ({
+          ...l,
+          objective: undefined,
+        }));
+        const other = await reserve(
+          d,
+          { id: q.buyer, wallet: q.payer },
+          {
+            ...policy,
+            objective:
+              policy.objective === "MANUAL" ? "PRICE" : policy.objective,
+            equalCost: q.amount,
+          },
+          input,
+          body.max_tokens,
+          undefined,
+          undefined,
+          limits,
+        );
+        await d.rows("update quotes set state='REPLACED' where id=$1", q.id);
+        await d.rows(
+          "update quotes set state='COMMITTED',original=$2,tx=$3 where id=$1",
+          other.id,
+          q.id,
+          q.tx,
+        );
+        await d.rows(
+          "update api_requests set quote=$2 where id=$1",
+          r.id,
+          other.id,
+        );
+        await d.rows(
+          "update request_attempts set state='FAILED' where request=$1",
+          r.id,
+        );
+        await d.rows(
+          "insert into request_attempts values($1,2,$2,'EXECUTING')",
+          r.id,
+          other.offer,
+        );
+        await journal(
+          d,
+          "SWITCH:" + q.id,
+          "unearned:" + q.id,
+          "unearned:" + other.id,
+          q.amount,
+        );
+        return { ...other, tx: q.tx };
+      }).catch(() => null);
+      if (!alternative) throw error;
+      q = alternative;
+      attempt = 2;
+      return execute(q.snapshot, body.messages, body.max_tokens);
+    }
+  }
+  let usage;
+  try {
+    usage = await dispatch();
+  } catch (e) {
+    const definite = e instanceof Fault;
+    await transaction(async (d) => {
+      if (definite) await commit(d, q, r.id, "0");
+      else if (mode === "allocation")
+        await d.rows("update allocations set state='FROZEN' where id=$1", q.id);
+      if (mode === "x402") await enqueue(d, q, "REFUND", { amount: q.amount });
+      await d.rows(
+        "update api_requests set state=$2,payment=$3 where id=$1",
+        r.id,
+        definite ? "FAILED" : "UNKNOWN",
+        mode === "x402" ? "REFUND_PENDING" : "PREPAID",
+      );
+      await d.rows(
+        "update request_attempts set state=$2 where request=$1 and attempt=$3",
+        r.id,
+        definite ? "FAILED" : "UNKNOWN",
+        attempt,
+      );
+      await d.rows("update offers set status='PAUSED' where pool=$1", q.pool);
+    });
+    throw new Fault(
+      definite ? 503 : 504,
+      definite ? "PROVIDER_UNAVAILABLE" : "UPSTREAM_UNKNOWN",
+    );
+  }
+  const { input: i, output, actual, text } = usage;
+  const response = {
+    id: r.id,
+    object: "chat.completion",
+    model: body.model,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "stop",
+        message: { role: "assistant", content: text },
+      },
+    ],
+    usage: {
+      prompt_tokens: i,
+      completion_tokens: output,
+      total_tokens: i + output,
+    },
+    exchange: {
+      requestId: r.id,
+      offerId: q.offer,
+      mode,
+      actualRefAtomic: actual,
+      chargedAtomic: mode === "x402" ? q.amount : "0",
+      attempts: attempt,
+      routeReason: q.snapshot.objective,
+      paymentState: demo ? "SIMULATED" : mode === "x402" ? "PAID" : "PREPAID",
+      transactionHash: q.tx,
+    },
+  };
+  await transaction(async (d) => {
+    const a = await commit(d, q, r.id, actual);
+    await d.rows(
+      "insert into usage_records values($1,$2,$3,$4)",
+      r.id,
+      i,
+      output,
+      actual,
+    );
+    await d.rows(
+      "insert into response_cache values($1,$2)",
+      r.id,
+      seal(JSON.stringify(response), r.id),
+    );
+    await d.rows("update api_requests set state='SUCCEEDED' where id=$1", r.id);
+    await d.rows(
+      "update request_attempts set state='SUCCEEDED' where request=$1 and attempt=$2",
+      r.id,
+      attempt,
+    );
+    await d.rows(
+      "insert into offer_health(offer,history,ms,updated) values($1,'1',$2,now()) on conflict(offer) do update set history=right(offer_health.history||'1',100),ms=coalesce(offer_health.ms*0.8+excluded.ms*0.2,excluded.ms),updated=now(),failures=0",
+      q.offer,
+      Date.now() - start,
+    );
+    if (a) await enqueue(d, q, "RELEASE", { used: a.consumed, seq: a.seq });
+    else {
+      await journal(
+        d,
+        "EARN:" + q.id,
+        "unearned:" + q.id,
+        "seller:" + q.seller,
+        q.amount,
+      );
+      await enqueue(d, q, "PAYOUT", { amount: q.amount });
+    }
+  });
+  return res.json(response);
+}

@@ -1,0 +1,16 @@
+packages: ["apps/*","packages/*"]
+overrides:
+  "effect@3.20.0": "3.22.1"
+  "semver@7.7.1": "7.8.6"
+  # Only the Varial (Freighter) and xBull modules ship in the browser.
+  "@creit.tech/stellar-wallets-kit>@hot-wallet/sdk": "-"
+  "@creit.tech/stellar-wallets-kit>@reown/appkit": "-"
+  "@creit.tech/stellar-wallets-kit>@walletconnect/sign-client": "-"
+  "@creit.tech/stellar-wallets-kit>@trezor/connect-web": "-"
+  "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-app-str": "-"
+  "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport": "-"
+  "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport-webusb": "-"
+  "@creit.tech/stellar-wallets-kit>@metamask/connect-stellar": "-"
+  "@creit.tech/stellar-wallets-kit>@lobstrco/signer-extension-api": "-"
+  "@creit.tech/stellar-wallets-kit>@albedo-link/intent": "-"
+  "@creit.tech/stellar-wallets-kit>@stellar/freighter-api": "6.0.2"

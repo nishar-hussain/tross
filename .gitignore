@@ -1,0 +1,11 @@
+node_modules/
+.next/
+target/
+.env*
+!.env.example
+.local/
+test_snapshots/
+*.tsbuildinfo
+playwright-report/
+test-results/
+packages/database/generated/

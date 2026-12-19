@@ -1,0 +1,1160 @@
+"use client";
+import { useState, useEffect, useRef, Fragment } from "react";
+import {
+  ArrowRight,
+  Wallet,
+  Check,
+  Copy,
+  SlidersHorizontal,
+  Layers,
+  ArrowDownUp,
+  BriefcaseBusiness,
+  KeyRound,
+} from "lucide-react";
+import { createExchangeClient } from "../../../packages/x402-client";
+import { budget, price } from "../../../packages/shared/core";
+import Brand from "./brand";
+
+const fmt = (v: any = 0) => {
+  const n = BigInt(v || 0);
+  return (
+    String(n / 10000000n) +
+    (n % 10000000n
+      ? "." +
+        String(n % 10000000n)
+          .padStart(7, "0")
+          .replace(/0+$/, "")
+      : "")
+  );
+};
+function atomic(v: string) {
+  if (!/^\d{1,10}(\.\d{0,7})?$/.test(v)) return "0";
+  const [a, b = ""] = v.split(".");
+  return String(BigInt(a + b.padEnd(7, "0")));
+}
+const short = (s: string) =>
+  s.length < 17 ? s : s.slice(0, 7) + "…" + s.slice(-5);
+const time = (v: string) => new Date(v).toLocaleString();
+const tx = (v: string) =>
+  v ? (
+    <a
+      className="blue"
+      target="_blank"
+      rel="noreferrer"
+      href={"https://stellar.expert/explorer/testnet/tx/" + v}
+    >
+      {short(v)} ↗
+    </a>
+  ) : null;
+async function api(path: string, body?: any, method = body ? "POST" : "GET") {
+  const r = await fetch("/api/v1/" + path, {
+    body: JSON.stringify(body),
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    const messages: Record<string, string> = {
+      ORIGIN_NOT_ALLOWED:
+        "Open the platform from its configured web address and retry.",
+      CHALLENGE_EXPIRED_OR_USED:
+        "The sign-in request expired. Connect again for a new challenge.",
+      INVALID_WALLET_CHALLENGE:
+        "Sign-in failed. Check that the selected account is on Stellar Testnet and reconnect.",
+      WALLET_SIGNATURE_MISMATCH:
+        "The signature did not match your selected Stellar account.",
+    };
+    throw Error(
+      messages[data.error?.code] || data.error?.message || "Unable to connect",
+    );
+  }
+  return data;
+}
+function Field({ label, value, set, options, type = "text" }: any) {
+  return (
+    <label>
+      {label}
+      {options ? (
+        <select value={value} onChange={(e) => set(e.target.value)}>
+          {options.map((o: any) => (
+            <option key={o.id || o} value={o.id || o}>
+              {o.name || o}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          type={type}
+          value={value}
+          onChange={(e) => set(e.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+function Clip({ value }: { value: string }) {
+  const [done, set] = useState(false);
+  return (
+    <button
+      className="clip"
+      onClick={async () => {
+        await navigator.clipboard.writeText(value);
+        set(true);
+        setTimeout(() => set(false), 1600);
+      }}
+    >
+      <code>{value}</code>
+      {done ? <Check /> : <Copy />}
+    </button>
+  );
+}
+export default function Exchange({ page }: { page: string }) {
+  const [data, D] = useState<any>({ offers: [], models: [] }),
+    [busy, B] = useState(false),
+    [notice, N] = useState(""),
+    [menu, M] = useState(false),
+    [key, K] = useState(""),
+    [secret, S] = useState(""),
+    [model, A] = useState("demo-chat-v1"),
+    [bulk, T] = useState(false),
+    [objective, O] = useState("PRICE"),
+    [offer, F] = useState(""),
+    [min, I] = useState("0"),
+    [max, X] = useState("0.01"),
+    [tol, L] = useState("10"),
+    [latency, H] = useState(""),
+    [provider, V] = useState("Any approved"),
+    [quantity, Q] = useState("10"),
+    [byCash, Y] = useState(false),
+    [route, R] = useState<any>(),
+    [quote, U] = useState<any>(),
+    [clock, C] = useState(0),
+    [profile, P] = useState(""),
+    [existing, E] = useState("New key"),
+    [prompt, G] = useState("Hello Orbit"),
+    [tokens, W] = useState("128"),
+    [allocation, J] = useState(""),
+    [output, Z] = useState<any>(),
+    [label, Label] = useState(""),
+    [cap, Cap] = useState("100"),
+    [bps, Bps] = useState("7000"),
+    [days, Days] = useState("7"),
+    [pool, Pool] = useState("New pool"),
+    [attest, Attest] = useState(false),
+    [modes, Modes] = useState("Both"),
+    [floor, Floor] = useState("0.01"),
+    [limit, Limit] = useState("100"),
+    [origin, Origin] = useState("");
+  const user = data.user,
+    local = data.simulation;
+  const lookup = (a: string) => data.allocations?.find((o: any) => o.id === a);
+  const allowed = data.offers.filter(
+    (o: any) => o.model === model && (bulk ? o.bulk : o.live),
+  );
+  const candidate =
+    (objective === "MANUAL" && allowed.find((o: any) => o.id === offer)) ||
+    allowed[0];
+  const units =
+    byCash && candidate
+      ? String(
+          budget(
+            BigInt(atomic(quantity)),
+            BigInt(candidate.available),
+            candidate.bps,
+          ),
+        )
+      : atomic(quantity);
+  const policy = {
+    model,
+    objective,
+    offerId: objective === "MANUAL" ? offer || undefined : undefined,
+    minDiscountBps: Math.round(+min * 100),
+    maxTotalAtomic: bulk
+      ? byCash
+        ? atomic(quantity)
+        : undefined
+      : atomic(max),
+    priceToleranceBps: Math.round(+tol * 100),
+    maxLatencyMs: latency ? +latency : undefined,
+    allowedProviders:
+      provider === "Only sandbox" ? ["controlled-demo"] : undefined,
+    blockedProviders:
+      provider === "Block sandbox" ? ["controlled-demo"] : undefined,
+  };
+  async function load() {
+    const [catalog, market, user] = await Promise.all([
+      api("providers"),
+      api("market/offers"),
+      api("me").catch(() => null),
+    ]);
+    const d: any = { ...catalog, ...market, user };
+    if (user)
+      await Promise.all(
+        [
+          "keys",
+          "route-profiles",
+          "allocations",
+          "requests",
+          "seller/pools",
+          "seller/offers",
+          "seller/earnings",
+          "payment-wallets",
+          ...(page === "Admin" && user.admin ? ["admin/reconcile"] : []),
+        ].map(async (path) => (d[path] = await api(path))),
+      );
+    const requested = new URLSearchParams(location.search).get("allocation");
+    const found = d.allocations?.find(
+      (a: any) => a.id === requested && a.state === "ACTIVE",
+    );
+    if (found) {
+      J(found.id);
+      A(found.snapshot.model);
+      history.replaceState(null, "", location.pathname);
+    }
+    D(d);
+  }
+  async function run(f: () => Promise<any>) {
+    if (busy) return;
+    B(true);
+    N("");
+    try {
+      await f();
+      await load();
+    } catch (e: any) {
+      N(e.message || "Check wallet and try again");
+    } finally {
+      B(false);
+    }
+  }
+  useEffect(() => {
+    Origin(location.origin);
+    run(load);
+    const timer = setInterval(() => {
+      if (!document.hidden)
+        load().catch(() => N("Connection interrupted. Retrying…"));
+    }, 10000);
+    return () => clearInterval(timer);
+  }, []);
+  const prefs = JSON.stringify({
+    policy,
+    mode: bulk ? "bulk" : "x402",
+    quantity: bulk ? units : undefined,
+  });
+  useEffect(() => {
+    let active = true;
+    R(undefined);
+    const t = setTimeout(
+      () =>
+        api("routes/preview", JSON.parse(prefs))
+          .then((r) => active && R(r))
+          .catch(() => active && R({ ranked: [] })),
+      180,
+    );
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [prefs, JSON.stringify(data.offers)]);
+  useEffect(() => {
+    if (!quote) return;
+    C(Date.now());
+    const t = setInterval(() => C(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [quote]);
+  const best = route?.ranked?.[0];
+  const walletDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = walletDialog.current;
+    if (menu) dialog?.showModal();
+    else dialog?.close();
+  }, [menu]);
+  function openWallet() {
+    N("");
+    if (user) M(true);
+    else void run(() => wallet());
+  }
+  async function wallet(scope = "auth") {
+    M(false);
+    walletDialog.current?.close();
+    const kit = await import("./wallet");
+    const wallet = await kit.chooseWallet();
+    const { xdr } = await api(scope + "/challenge", { wallet });
+    const signedTxXdr = await kit.signTransaction(xdr, wallet);
+    await api(scope + "/verify", { wallet, xdr: signedTxXdr });
+    K("");
+    S("");
+    P("");
+    E("New key");
+    Pool("New pool");
+    G("Hello Orbit");
+    U(null);
+    J("");
+    Z(null);
+    M(false);
+  }
+  async function configure() {
+    const p = await api("route-profiles", { ...policy, mode: "both" });
+    P(p.id);
+    if (existing === "New key") {
+      const k = await api("keys", {
+        profile: p.id,
+        scopes: { models: [model], mode: "both", maxTotalAtomic: atomic(max) },
+      });
+      K(k.key);
+      S(k.key);
+    } else {
+      await api("keys/" + existing, { profile: p.id }, "PATCH");
+      K("");
+      S("");
+    }
+    N("Route saved. No payment or capacity hold.");
+  }
+  async function test() {
+    const f = local || allocation ? null : await import("./wallet");
+    const client = createExchangeClient({
+      apiKey: key,
+      profile: profile || undefined,
+      baseURL: origin,
+      local,
+      signer: f
+        ? {
+            address: user.wallet,
+            signAuthEntry: async (x) => {
+              const r = await f.signAuthEntry(x, user.wallet);
+              if (!r.signedAuthEntry) throw Error("Declined");
+              return {
+                signedAuthEntry: r.signedAuthEntry,
+                signerAddress: r.signerAddress,
+              };
+            },
+          }
+        : undefined,
+      recipient: data.treasury,
+      maxPaymentAtomic: atomic(max),
+      budgetAtomic: atomic(max),
+      approve: async (n) =>
+        confirm(
+          "Authorize " +
+            fmt(n) +
+            " " +
+            (local ? "simulated" : "Testnet") +
+            " USDC? Fixed price even if output is shorter.",
+        ),
+    });
+    Z(null);
+    Z(
+      await client.chat(
+        {
+          model,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: +tokens,
+          stream: false,
+        },
+        allocation || undefined,
+      ),
+    );
+  }
+  async function buy() {
+    const path = "bulk/quotes/" + quote.id;
+    const prepared = await api(path + "/prepare", {});
+    let xdr = prepared.xdr;
+    if (!local) {
+      const kit = await import("./wallet");
+      xdr = await kit.signTransaction(xdr, user.wallet);
+    }
+    const a = await api(path + "/submit", { xdr });
+    if (a.state !== "ACTIVE" && a.state !== "COMMITTED")
+      throw Error("Waiting for confirmation");
+    J(a.id);
+    A(quote.snapshot.model);
+    U(null);
+    T(false);
+    N("Allocation active. Use a scoped key below.");
+  }
+  async function publish() {
+    const expiresAt = new Date(Date.now() + Number(days) * 86400000);
+    let poolId = pool;
+    if (pool === "New pool") {
+      const c = await api("seller/credentials", {
+        provider: "controlled-demo",
+        attest,
+      });
+      poolId = (
+        await api("seller/pools", {
+          credentialId: c.id,
+          capacity: atomic(cap),
+          expiresAt,
+        })
+      ).id;
+    }
+    const current = data["seller/pools"].find((x: any) => x.id === poolId);
+    await api("seller/offers", {
+      poolId,
+      label,
+      providerModelId: model,
+      multiplierBps: +bps,
+      allowPayPerUse: modes !== "Bulk only",
+      allowBulk: modes !== "Per use only",
+      minBulkRefAtomic: atomic(floor),
+      dailyCapRefAtomic: atomic(limit),
+      expiresAt:
+        current && new Date(current.expires) < expiresAt
+          ? current.expires
+          : expiresAt,
+    });
+    N(local ? "Offer published" : "Offer created. Pool approval required.");
+    Attest(false);
+  }
+  const connect = (
+    <button className="primary full" disabled={busy} onClick={openWallet}>
+      Connect wallet <Wallet />
+    </button>
+  );
+  const models = (
+    <Field
+      label="Model"
+      value={model}
+      set={(m: string) => {
+        A(m);
+        F("");
+        J("");
+      }}
+      options={data.models.map((x: any) => x.model)}
+    />
+  );
+  const keys =
+    data.keys
+      ?.filter((k: any) => !k.revoked)
+      .map((k: any) => ({ id: k.id, name: k.name + " · " + k.prefix })) || [];
+  const secretBox = secret && (
+    <section className="secret">
+      <b>Copy your key now. It won’t be shown again.</b>
+      <Clip value={secret} />
+      <button onClick={() => S("")}>Hide key</button>
+    </section>
+  );
+  const testPanel = user && (
+    <details open={!!profile || !!allocation}>
+      <summary>Test API request</summary>
+      <Field
+        label="Marketplace key · memory only"
+        type="password"
+        value={key}
+        set={K}
+      />
+      <Field
+        label="Payment mode"
+        value={allocation || "x402"}
+        set={(a: string) => {
+          J(a === "x402" ? "" : a);
+          if (lookup(a)) A(lookup(a).snapshot.model);
+        }}
+        options={[
+          "x402",
+          ...data.allocations
+            .filter((a: any) => a.state === "ACTIVE")
+            .map((a: any) => ({
+              id: a.id,
+              name: "Allocation · " + short(a.id),
+            })),
+        ]}
+      />
+      <Field label="Prompt" value={prompt} set={G} />
+      <Field label="Maximum output tokens" value={tokens} set={W} />
+      <button
+        className="primary full"
+        disabled={!key}
+        onClick={() => run(test)}
+      >
+        Send request <ArrowRight />
+      </button>
+      {output && (
+        <article>
+          {output.choices?.[0]?.message.content}
+          <p>
+            {fmt(output.exchange?.actualRefAtomic)} units consumed ·{" "}
+            {output.exchange?.paymentState}
+          </p>
+          {tx(output.exchange?.transactionHash)}
+          <Clip value={output.id} />
+        </article>
+      )}
+    </details>
+  );
+  return (
+    <main>
+      <header>
+        <Brand />
+        <nav>
+          {["Swap", "Sell", "Portfolio"].map((n, i) => {
+            const Icon = [ArrowDownUp, Layers, BriefcaseBusiness][i];
+            return (
+              <a
+                key={n}
+                className={page === n ? "active" : ""}
+                href={"/" + n.toLowerCase()}
+              >
+                <Icon />
+                {n}
+              </a>
+            );
+          })}
+        </nav>
+        <button className="wallet" disabled={busy} onClick={openWallet}>
+          <Wallet />
+          {user ? short(user.wallet) : "Connect wallet"}
+        </button>
+        <dialog
+          className="wallet-dialog"
+          ref={walletDialog}
+          aria-labelledby="wallet-title"
+          onCancel={() => M(false)}
+        >
+          <div className="line">
+            <b id="wallet-title">Connected wallet</b>
+            <button aria-label="Close" onClick={() => M(false)}>
+              ×
+            </button>
+          </div>
+          <p>{user?.wallet}</p>
+          <button
+            disabled={busy}
+            className="primary"
+            onClick={() => run(() => wallet())}
+          >
+            Switch wallet <Wallet />
+          </button>
+          {busy && <p role="status">Connecting…</p>}
+          {menu && notice && <p role="alert">{notice}</p>}
+          {user && (
+            <button
+              onClick={() =>
+                run(async () => {
+                  await api("auth/logout", {});
+                  await import("./wallet")
+                    .then((kit) => kit.disconnect())
+                    .catch(() => {});
+                  location.reload();
+                })
+              }
+            >
+              Disconnect
+            </button>
+          )}
+        </dialog>
+      </header>
+      <div className="status">
+        <small>
+          <i />
+          {local
+            ? "Stellar Testnet · Simulated payments"
+            : local === false
+              ? "Stellar Testnet · Test assets only"
+              : "Connecting…"}
+        </small>
+        Controlled sandbox
+      </div>
+      {notice && !menu && (
+        <button className="notice" role="status" onClick={() => N("")}>
+          {notice} ×
+        </button>
+      )}
+      <fieldset disabled={busy}>
+        {busy && (
+          <div className="progress" role="status">
+            Processing…
+          </div>
+        )}
+        {page === "Swap" ? (
+          <div className="grid">
+            <section className="panel">
+              <h2>Swap</h2>
+              <div className="switch">
+                {["Pay per use", "Buy capacity"].map((s, i) => (
+                  <button
+                    key={s}
+                    className={bulk === !!i ? "selected" : ""}
+                    onClick={() => {
+                      T(!!i);
+                      U(null);
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              {models}
+              <Field
+                label="Routing"
+                value={objective}
+                set={O}
+                options={[
+                  "PRICE",
+                  "DISCOUNT",
+                  "LATENCY",
+                  "RELIABILITY",
+                  "AUTOMATIC",
+                  "MANUAL",
+                ].map((id, i) => ({
+                  id,
+                  name: [
+                    "Cheapest price",
+                    "Highest discount",
+                    "Fastest",
+                    "Most reliable",
+                    "Automatic",
+                    "Manual offer",
+                  ][i],
+                }))}
+              />
+              {objective === "MANUAL" && (
+                <Field
+                  label="Offer"
+                  value={offer}
+                  set={F}
+                  options={[
+                    { id: "choose", name: "Choose seller" },
+                    ...allowed.map((o: any) => ({ id: o.id, name: o.label })),
+                  ]}
+                />
+              )}
+              {bulk && (
+                <>
+                  <Field
+                    label={byCash ? "Budget · USDC" : "Reference capacity"}
+                    value={quantity}
+                    set={Q}
+                  />
+                  <div className="line">
+                    <button onClick={() => Y(!byCash)}>
+                      Enter {byCash ? "quantity" : "budget"}
+                    </button>
+                    <button
+                      disabled={!candidate}
+                      onClick={() => {
+                        const selected = best || candidate;
+                        Y(false);
+                        Q(fmt(selected.available));
+                        O("MANUAL");
+                        F(selected.id);
+                      }}
+                    >
+                      Buy all
+                    </button>
+                  </div>
+                </>
+              )}
+              <details>
+                <summary>
+                  <SlidersHorizontal /> Advanced filters
+                </summary>
+                <Field label="Minimum discount %" value={min} set={I} />
+                {!bulk && (
+                  <Field label="Max USDC per request" value={max} set={X} />
+                )}
+                <Field label="Price tolerance %" value={tol} set={L} />
+                <Field label="Latency ceiling · ms" value={latency} set={H} />
+                <Field
+                  label="Provider"
+                  value={provider}
+                  set={V}
+                  options={["Any approved", "Only sandbox", "Block sandbox"]}
+                />
+              </details>
+              <p>
+                {bulk
+                  ? "Single-seller reservation. Unused funds return at closure."
+                  : "Setup is free. Each call requires a separate fixed-price x402 authorization."}
+              </p>
+              {!user ? (
+                connect
+              ) : bulk ? (
+                quote ? (
+                  <article>
+                    <b>
+                      {quote.snapshot.label} · {fmt(quote.amount)} USDC
+                    </b>
+                    <p>
+                      {fmt(quote.units)} reference units · fee {fmt(quote.fee)}{" "}
+                      · daily cap {fmt(quote.snapshot.cap)} · valid until{" "}
+                      {time(quote.snapshot.end)}. Operator meters usage. No
+                      discretionary cancellation.
+                    </p>
+                    <button
+                      className="primary full"
+                      disabled={clock >= Date.parse(quote.expires)}
+                      onClick={() => run(buy)}
+                    >
+                      Confirm purchase ·{" "}
+                      {Math.max(
+                        0,
+                        Math.ceil((Date.parse(quote.expires) - clock) / 1000),
+                      )}
+                      s
+                    </button>
+                    <button onClick={() => U(null)}>
+                      Back · hold expires automatically
+                    </button>
+                  </article>
+                ) : (
+                  <button
+                    className="primary full"
+                    disabled={!best}
+                    onClick={() =>
+                      run(async () =>
+                        U(
+                          await api("bulk/quotes", {
+                            offerId: best.id,
+                            quantityRefAtomic: units,
+                          }),
+                        ),
+                      )
+                    }
+                  >
+                    Review purchase <ArrowRight />
+                  </button>
+                )
+              ) : (
+                <>
+                  {keys.length > 0 && (
+                    <Field
+                      label="Marketplace key"
+                      value={existing}
+                      set={E}
+                      options={["New key", ...keys]}
+                    />
+                  )}
+                  <button
+                    disabled={!best}
+                    className="primary full"
+                    onClick={() => run(configure)}
+                  >
+                    Get API credentials <KeyRound />
+                  </button>
+                </>
+              )}
+              {secretBox}
+              {profile && (
+                <>
+                  <Clip value={origin + "/v1/chat/completions"} />
+                  <Clip value={profile} />
+                  <Clip
+                    value={
+                      "EXCHANGE_MODEL=" +
+                      model +
+                      " EXCHANGE_ROUTE_PROFILE=" +
+                      profile +
+                      " pnpm agent"
+                    }
+                  />
+                  <p>
+                    Set EXCHANGE_API_KEY and a restricted Testnet signer in your
+                    application. See README for setup.
+                  </p>
+                </>
+              )}
+              {!bulk && testPanel}
+            </section>
+            <div>
+              <section className="panel">
+                <h3>Route preview</h3>
+                {best ? (
+                  <>
+                    <div className="line">
+                      <b>{best.label}</b>
+                      <small>{best.discount / 100}% off</small>
+                    </div>
+                    <strong>
+                      {fmt(best.total)}{" "}
+                      <span>USDC {bulk ? "total" : "/ request"}</span>
+                    </strong>
+                    <p>
+                      {bulk
+                        ? fmt(units) + " units"
+                        : "Estimate for 128 input + 128 output tokens"}{" "}
+                      · fee {fmt(best.fee)}
+                      <br />
+                      Reference {fmt(best.units)} · {time(best.price_at)}
+                    </p>
+                    <p>
+                      {route.objective} · {route.ranked.length} eligible ·{" "}
+                      {best.ms === null
+                        ? "Latency pending"
+                        : Math.round(best.ms) + " ms"}{" "}
+                      · {Math.round(best.reliability * 100)}% smoothed
+                      reliability
+                    </p>
+                  </>
+                ) : (
+                  <p>
+                    {route
+                      ? "No eligible offers. Adjust filters or list supply."
+                      : "Checking availability…"}
+                  </p>
+                )}
+              </section>
+              <section className="panel">
+                <h3>Order book</h3>
+                <p>Controlled sandbox · select an offer to pin it</p>
+                {allowed.map((o: any) => (
+                  <button
+                    key={o.id}
+                    className="row"
+                    onClick={() => {
+                      F(o.id);
+                      O("MANUAL");
+                    }}
+                  >
+                    <div>
+                      <b>{o.label}</b>
+                      <p>
+                        {route?.rejected?.[o.id] ||
+                          fmt(o.available) + " available"}
+                        <br />
+                        Expires {time(o.expires)}
+                      </p>
+                    </div>
+                    <b>{o.bps / 10000}×</b>
+                  </button>
+                ))}
+                {!allowed.length && (
+                  <a className="blue" href="/sell">
+                    List capacity →
+                  </a>
+                )}
+              </section>
+            </div>
+          </div>
+        ) : !user ? (
+          <section className="panel">
+            <h2>{page}</h2>
+            {connect}
+          </section>
+        ) : page === "Sell" ? (
+          <div className="grid">
+            <section className="panel">
+              <h2>List capacity</h2>
+              <p>
+                Controlled sandbox · dedicated credential issued automatically.
+                Maximum 100 reference units per pool.
+              </p>
+              <Field label="Public listing name" value={label} set={Label} />
+              {models}
+              <Field
+                label="Supply"
+                value={pool}
+                set={Pool}
+                options={[
+                  "New pool",
+                  ...data["seller/pools"].map((p: any) => ({
+                    id: p.id,
+                    name: short(p.id) + " · " + fmt(p.available),
+                  })),
+                ]}
+              />
+              {pool === "New pool" && (
+                <Field label="Reference units" value={cap} set={Cap} />
+              )}
+              <Field
+                label="Price multiplier · basis points"
+                value={bps}
+                set={Bps}
+              />
+              <Field
+                label="Modes"
+                value={modes}
+                set={Modes}
+                options={["Both", "Per use only", "Bulk only"]}
+              />
+              <Field label="Minimum bulk quantity" value={floor} set={Floor} />
+              <Field label="Daily limit" value={limit} set={Limit} />
+              <Field label="Validity · days" value={days} set={Days} />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={attest}
+                  onChange={(e) => Attest(e.target.checked)}
+                />{" "}
+                I have permission to list this capacity.
+              </label>
+              <button
+                className="primary full"
+                disabled={!attest || !label}
+                onClick={() => run(publish)}
+              >
+                Publish at {Number(bps) / 10000}×
+              </button>
+            </section>
+            <div>
+              <section className="panel">
+                <h3>Your listings</h3>
+                {data["seller/offers"]
+                  .filter((o: any) => o.status !== "ARCHIVED")
+                  .map((o: any) => (
+                    <article key={o.id}>
+                      <b>
+                        {o.label} · {o.approved ? o.status : "PENDING REVIEW"}
+                      </b>
+                      <p>
+                        {o.model} · {o.bps / 10000}× · {o.live ? "x402 " : ""}
+                        {o.bulk ? "Bulk" : ""}
+                        <br />
+                        {fmt(o.available)} available · {fmt(o.held)} held ·{" "}
+                        {fmt(o.reserved)} reserved · {fmt(o.consumed)} consumed
+                        <br />
+                        Expires {time(o.expires)}
+                      </p>
+                      <button
+                        onClick={() =>
+                          run(() =>
+                            api(
+                              "seller/offers/" + o.id,
+                              {
+                                status:
+                                  o.status === "ACTIVE" ? "PAUSED" : "ACTIVE",
+                              },
+                              "PATCH",
+                            ),
+                          )
+                        }
+                      >
+                        {o.status === "ACTIVE" ? "Pause" : "Resume"}
+                      </button>{" "}
+                      <button
+                        onClick={() => {
+                          const v = window.prompt(
+                            "New price in basis points",
+                            o.bps,
+                          );
+                          if (v)
+                            run(() =>
+                              api(
+                                "seller/offers/" + o.id,
+                                { multiplierBps: +v },
+                                "PATCH",
+                              ),
+                            );
+                        }}
+                      >
+                        Edit price
+                      </button>{" "}
+                      <button
+                        onClick={() =>
+                          run(() =>
+                            api(
+                              "seller/credentials/" +
+                                data["seller/pools"].find(
+                                  (p: any) => p.id === o.pool,
+                                ).credential,
+                              { attest: true, provider: "controlled-demo" },
+                            ),
+                          )
+                        }
+                      >
+                        Rotate
+                      </button>{" "}
+                      <button
+                        onClick={() =>
+                          confirm(
+                            "Archive this offer? Existing allocations stay active.",
+                          ) &&
+                          run(() => api("seller/offers/" + o.id + "/close", {}))
+                        }
+                      >
+                        Archive
+                      </button>
+                    </article>
+                  ))}
+              </section>
+              <section className="panel">
+                <h3>Earnings · USDC</h3>
+                {data["seller/earnings"].map((e: any) => (
+                  <article key={e.id}>
+                    {e.label} · {fmt(e.paid)} paid ·{" "}
+                    {e.mode === "bulk"
+                      ? fmt(
+                          (BigInt(e.amount) * BigInt(e.consumed)) /
+                            BigInt(e.quantity),
+                        )
+                      : e.state === "SUCCEEDED"
+                        ? fmt(e.amount)
+                        : "0"}{" "}
+                    earned · {e.payment || e.mode}{" "}
+                    {e.receipts?.map((r: any) => (
+                      <div key={r.id}>{tx(r.tx)}</div>
+                    ))}
+                  </article>
+                ))}
+              </section>
+            </div>
+          </div>
+        ) : page === "Admin" ? (
+          user.admin ? (
+            <section className="panel">
+              <h2>Reconciliation</h2>
+              <pre>
+                {JSON.stringify(data["admin/reconcile"].summary, null, 2)}
+              </pre>
+              {data["admin/reconcile"].pools
+                .filter((p: any) => !p.approved)
+                .map((p: any) => (
+                  <button
+                    key={p.id}
+                    onClick={() =>
+                      run(() => api("admin/pools/" + p.id + "/approve", {}))
+                    }
+                  >
+                    Approve {p.id}
+                  </button>
+                ))}
+              {data.offers.map((o: any) => (
+                <button
+                  key={o.id}
+                  onClick={() =>
+                    run(() => api("admin/offers/" + o.id + "/pause", {}))
+                  }
+                >
+                  Pause {o.label}
+                </button>
+              ))}
+              <pre>
+                {JSON.stringify(
+                  {
+                    jobs: data["admin/reconcile"].jobs,
+                    requests: data["admin/reconcile"].requests,
+                    unknown: data["admin/reconcile"].unknown,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </section>
+          ) : (
+            <p>Access denied</p>
+          )
+        ) : (
+          <div className="grid">
+            <div>
+              <section className="panel">
+                <h2>API keys</h2>
+                {secretBox}
+                <Clip value={origin + "/v1/chat/completions"} />
+                {data.keys.map((k: any) => (
+                  <article key={k.id}>
+                    <b>
+                      {k.name} · {k.prefix}…
+                    </b>
+                    <p>{k.revoked ? "Revoked" : k.profile}</p>
+                    {!k.revoked &&
+                      ["Rotate", "Revoke"].map((n) => (
+                        <button
+                          key={n}
+                          onClick={() =>
+                            confirm(n + " this key?") &&
+                            run(async () => {
+                              const r = await api(
+                                "keys/" + k.id,
+                                {},
+                                n === "Rotate" ? "POST" : "DELETE",
+                              );
+                              S(r.key || "");
+                            })
+                          }
+                        >
+                          {n}
+                        </button>
+                      ))}
+                  </article>
+                ))}
+                <a className="blue" href="/swap">
+                  Configure route →
+                </a>
+              </section>
+              <section className="panel">
+                <h3>Payment wallets</h3>
+                <p>{user.wallet}</p>
+                {data["payment-wallets"].map((w: any) => (
+                  <p key={w.wallet}>
+                    {w.wallet}{" "}
+                    <button
+                      onClick={() =>
+                        run(() =>
+                          api("payment-wallets/" + w.wallet, {}, "DELETE"),
+                        )
+                      }
+                    >
+                      Unlink
+                    </button>
+                  </p>
+                ))}
+                {!local && (
+                  <button onClick={() => run(() => wallet("payment-wallets"))}>
+                    Link payment wallet
+                  </button>
+                )}
+              </section>
+            </div>
+            <div>
+              <section className="panel">
+                <h2>Allocations</h2>
+                {data.allocations
+                  .filter((a: any) => a.state !== "CANCELLED")
+                  .map((a: any) => (
+                    <article key={a.id}>
+                      <b>
+                        {a.snapshot.label} · {a.state}
+                      </b>
+                      <p>
+                        {fmt(a.remaining)} remaining · {fmt(a.consumed)}{" "}
+                        consumed · {fmt(a.inflight)} in flight
+                        <br />
+                        {fmt(a.amount)} escrow · {fmt(a.paid)} paid · expires{" "}
+                        {time(a.expires)}
+                      </p>
+                      <Clip value={a.id} />
+                      {tx(a.tx)}
+                      {[...(a.payouts || []), ...(a.refunds || [])].map((e) => (
+                        <p key={e.id}>
+                          {e.id.split(":")[0]} {fmt(e.amount)} {tx(e.tx)}
+                        </p>
+                      ))}
+                      {a.state === "ACTIVE" && (
+                        <a className="blue" href={"/swap?allocation=" + a.id}>
+                          Use allocation →
+                        </a>
+                      )}
+                    </article>
+                  ))}
+                <a href="/swap" className="blue">
+                  Explore offers →
+                </a>
+              </section>
+              <section className="panel">
+                <h3>Activity</h3>
+                {data.requests.map((r: any) => (
+                  <article key={r.id}>
+                    {r.label} · {r.state}
+                    <p>
+                      {short(r.id)} · {r.payment} ·{" "}
+                      {r.mode === "x402"
+                        ? fmt(r.amount) + " USDC"
+                        : fmt(r.actual) + " units"}{" "}
+                      {tx(r.tx)}
+                    </p>
+                  </article>
+                ))}
+              </section>
+            </div>
+          </div>
+        )}
+      </fieldset>
+      <footer>
+        Sandbox inference · No monetary value · Usage attested by operator ·
+        Encrypted results retained 15 minutes
+      </footer>
+    </main>
+  );
+}
