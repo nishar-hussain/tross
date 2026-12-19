@@ -1,0 +1,114 @@
+"use client";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, Box, Boxes, ChevronRight } from "lucide-react";
+type Offer = {
+  id: string;
+  label: string;
+  model: string;
+  bps: number;
+  available: string;
+  pool: string;
+  live: boolean;
+  bulk: boolean;
+  blocked: string | null;
+};
+export default function Market() {
+  const [offers, set] = useState<Offer[]>(),
+    [error, fail] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const r = await fetch("/api/v1/market/offers", { cache: "no-store" });
+        if (!r.ok) throw Error();
+        const d = await r.json();
+        if (active) {
+          set(d.offers);
+          fail(false);
+        }
+      } catch {
+        if (active) fail(true);
+      }
+    }
+    load();
+    const t = setInterval(load, 20000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, []);
+  const models = Array.from(new Set(offers?.map((o) => o.model)));
+  return (
+    <section className="market wrap" id="market">
+      <div className="line">
+        <h2>Market overview</h2>
+        <a className="textlink" href="/swap">
+          View exchange <ArrowUpRight size={16} />
+        </a>
+      </div>
+      <div className="marketTable">
+        <div className="marketRow columnHead">
+          <span>Model</span>
+          <span>Offers</span>
+          <span>Available units</span>
+          <span>Best rate</span>
+          <span>Discount</span>
+          <span />
+        </div>
+        {error ? (
+          <p>Market unavailable. Retrying shortly.</p>
+        ) : !offers ? (
+          <p>Loading sandbox offers…</p>
+        ) : !models.length ? (
+          <p>
+            No active offers. <a href="/sell">List capacity →</a>
+          </p>
+        ) : (
+          models.slice(0, 5).map((m, i) => {
+            const rows = offers.filter(
+              (o) =>
+                o.model === m &&
+                BigInt(o.available) > 0 &&
+                (!o.blocked || Date.parse(o.blocked) < Date.now()),
+            );
+            const best = rows.length
+              ? Math.min(...rows.map((o) => o.bps))
+              : null;
+            const total = Array.from(
+              new Map(rows.map((o) => [o.pool, BigInt(o.available)])).values(),
+            ).reduce((a, b) => a + b, 0n);
+            return (
+              <a
+                key={m}
+                href={"/swap?model=" + encodeURIComponent(m)}
+                className="marketRow"
+              >
+                <span className="modelName">
+                  <span className="modelIcon">
+                    {i % 2 ? <Box /> : <Boxes />}
+                  </span>
+                  {m}
+                </span>
+                <span>{rows.length}</span>
+                <span>
+                  {(Number(total) / 1e7).toLocaleString("en-US", {
+                    maximumFractionDigits: 7,
+                  })}
+                </span>
+                <span>{best ? best / 10000 + "×" : "—"}</span>
+                <span>
+                  {best ? <small>{(10000 - best) / 100}% off</small> : "—"}
+                </span>
+                <ChevronRight size={16} />
+              </a>
+            );
+          })
+        )}
+      </div>
+      <p className="caption">
+        Controlled sandbox · Rates are relative to the model’s reference price.
+        Models can share a supply pool.
+      </p>
+    </section>
+  );
+}
