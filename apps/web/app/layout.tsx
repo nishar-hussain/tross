@@ -1,11 +1,14 @@
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./style.css";
 export const metadata = {
-  title: "Orbit · API Exchange",
-  description: "Route API requests and reserve capacity on Stellar Testnet.",
+  title: "Tross — API Capacity Exchange",
+  description:
+    "Compare API offers, pay per request or reserve capacity through a single gateway on Stellar Testnet.",
 };
 export default function Root({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={GeistSans.variable + " " + GeistMono.variable}>
       <body>{children}</body>
     </html>
   );
