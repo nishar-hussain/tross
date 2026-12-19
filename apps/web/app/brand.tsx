@@ -1,25 +1,11 @@
+export const mark = "M1 3H36L31 11H17L12 19H3L8 11H1ZM20 14H29L17 34H8Z";
 export default function Brand() {
   return (
-    <a className="brand" href="/">
-      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden>
-        <circle
-          cx="20"
-          cy="20"
-          r="13"
-          stroke="currentColor"
-          strokeWidth="3.5"
-        />
-        <ellipse
-          cx="20"
-          cy="20"
-          rx="21"
-          ry="6.5"
-          transform="rotate(-36 20 20)"
-          stroke="currentColor"
-          strokeWidth="2.6"
-        />
+    <a className="brand" href="/" aria-label="Tross home">
+      <svg width="36" height="36" viewBox="0 0 37 37" aria-hidden="true">
+        <path fill="#ff531b" d={mark} />
       </svg>
-      Orbit
+      Tross
     </a>
   );
 }
