@@ -64,7 +64,7 @@ writeFileSync(
   JSON.stringify(
     {
       openapi: "3.1.0",
-      info: { title: "Orbit Exchange · PRD route inventory", version: "0.1.0" },
+      info: { title: "Tross Exchange · PRD route inventory", version: "0.1.0" },
       paths,
       components: {
         securitySchemes: {
