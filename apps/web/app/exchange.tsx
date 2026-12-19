@@ -614,78 +614,163 @@ export default function Exchange({ page }: { page: string }) {
     </details>
   );
   return (
-    <main>
+    <main className="exchange">
       <header>
-        <Brand />
-        <nav>
-          {["Swap", "Sell", "Portfolio"].map((n, i) => {
-            const Icon = [ArrowDownUp, Layers, BriefcaseBusiness][i];
-            return (
-              <a
-                key={n}
-                className={page === n ? "active" : ""}
-                href={"/" + n.toLowerCase()}
-              >
-                <Icon />
-                {n}
-              </a>
-            );
-          })}
-        </nav>
-        <button className="wallet" disabled={busy} onClick={openWallet}>
-          <Wallet />
-          {user ? short(user.wallet) : "Connect wallet"}
-        </button>
-        <dialog
-          className="wallet-dialog"
-          ref={walletDialog}
-          aria-labelledby="wallet-title"
-          onCancel={() => M(false)}
-        >
-          <div className="line">
-            <b id="wallet-title">Connected wallet</b>
-            <button aria-label="Close" onClick={() => M(false)}>
-              ×
-            </button>
-          </div>
-          <p>{user?.wallet}</p>
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() => run(() => wallet())}
-          >
-            Switch wallet <Wallet />
+        <div className="bar wrap">
+          <Brand />
+          <nav>
+            {["Swap", "Sell", "Portfolio"].map((n, i) => {
+              const Icon = [ArrowDownUp, Layers, BriefcaseBusiness][i];
+              return (
+                <a
+                  key={n}
+                  className={page === n ? "active" : ""}
+                  href={"/" + n.toLowerCase()}
+                >
+                  <Icon />
+                  {n}
+                </a>
+              );
+            })}
+          </nav>
+          <button className="wallet" disabled={busy} onClick={openWallet}>
+            <Wallet />
+            {user ? short(user.wallet) : "Connect wallet"}
           </button>
-          {busy && <p role="status">Connecting…</p>}
-          {menu && notice && <p role="alert">{notice}</p>}
-          {user && (
+          <dialog
+            className="wallet-dialog"
+            ref={walletDialog}
+            aria-labelledby="wallet-title"
+            onCancel={() => M(false)}
+          >
+            <div className="line">
+              <b id="wallet-title">Connected wallet</b>
+              <button aria-label="Close" onClick={() => M(false)}>
+                ×
+              </button>
+            </div>
+            <p>{user?.wallet}</p>
             <button
-              onClick={() =>
-                run(async () => {
-                  await api("auth/logout", {});
-                  await import("./wallet")
-                    .then((kit) => kit.disconnect())
-                    .catch(() => {});
-                  location.reload();
-                })
-              }
+              disabled={busy}
+              className="primary"
+              onClick={() => run(() => wallet())}
             >
-              Disconnect
+              Switch wallet <Wallet />
             </button>
-          )}
-        </dialog>
+            {busy && <p role="status">Connecting…</p>}
+            {menu && notice && <p role="alert">{notice}</p>}
+            {user && (
+              <button
+                onClick={() =>
+                  run(async () => {
+                    await api("auth/logout", {});
+                    await import("./wallet")
+                      .then((kit) => kit.disconnect())
+                      .catch(() => {});
+                    location.reload();
+                  })
+                }
+              >
+                Disconnect
+              </button>
+            )}
+          </dialog>
+        </div>
       </header>
       <div className="status">
-        <small>
-          <i />
+        <div>
+          <h1>
+            {page === "Swap"
+              ? "Swap"
+              : page === "Sell"
+                ? "Sell capacity"
+                : page}
+          </h1>
+          <p>
+            {page === "Swap"
+              ? "Choose a model and compare available routes."
+              : page === "Sell"
+                ? "Manage your supply, pricing and earnings."
+                : page === "Portfolio"
+                  ? "Manage your keys, allocations and recent activity."
+                  : "Review supply and settlement."}
+          </p>
+        </div>
+        <div className="environment">
+          <span className="signal" />
           {local
             ? "Stellar Testnet · Simulated payments"
             : local === false
               ? "Stellar Testnet · Test assets only"
               : "Connecting…"}
-        </small>
-        Controlled sandbox
+        </div>
       </div>
+      {user && (page === "Sell" || page === "Portfolio") && (
+        <div className="accountStats">
+          {(page === "Sell"
+            ? [
+                [
+                  "Active listings",
+                  data["seller/offers"].filter(
+                    (o: any) =>
+                      o.status === "ACTIVE" &&
+                      o.approved &&
+                      Date.parse(o.expires) > Date.now(),
+                  ).length,
+                ],
+                [
+                  "Reserved units",
+                  fmt(
+                    data["seller/pools"].reduce(
+                      (sum: bigint, p: any) => sum + BigInt(p.reserved),
+                      0n,
+                    ),
+                  ),
+                ],
+                [
+                  "Paid · USDC",
+                  fmt(
+                    data["seller/earnings"].reduce(
+                      (sum: bigint, e: any) => sum + BigInt(e.paid),
+                      0n,
+                    ),
+                  ),
+                ],
+              ]
+            : [
+                [
+                  "Active keys",
+                  data.keys.filter(
+                    (k: any) =>
+                      !k.revoked &&
+                      (!k.expires || Date.parse(k.expires) > Date.now()),
+                  ).length,
+                ],
+                [
+                  "Active allocations",
+                  data.allocations.filter((a: any) => a.state === "ACTIVE")
+                    .length,
+                ],
+                [
+                  "Remaining units",
+                  fmt(
+                    data.allocations
+                      .filter((a: any) => a.state === "ACTIVE")
+                      .reduce(
+                        (sum: bigint, a: any) => sum + BigInt(a.remaining),
+                        0n,
+                      ),
+                  ),
+                ],
+              ]
+          ).map(([k, v]) => (
+            <div key={k}>
+              <span>{k}</span>
+              <b>{v}</b>
+            </div>
+          ))}
+        </div>
+      )}
       {notice && !menu && (
         <button className="notice" role="status" onClick={() => N("")}>
           {notice} ×
@@ -700,17 +785,21 @@ export default function Exchange({ page }: { page: string }) {
         {page === "Swap" ? (
           <div className="grid">
             <section className="panel">
-              <h2>Swap</h2>
+              <h2>
+                <ArrowDownUp /> Configure access
+              </h2>
               <div className="switch">
                 {["Pay per use", "Buy capacity"].map((s, i) => (
                   <button
                     key={s}
+                    aria-pressed={bulk === !!i}
                     className={bulk === !!i ? "selected" : ""}
                     onClick={() => {
                       T(!!i);
                       U(null);
                     }}
                   >
+                    {i ? <Layers /> : <Zap />}
                     {s}
                   </button>
                 ))}
@@ -793,10 +882,13 @@ export default function Exchange({ page }: { page: string }) {
                   options={["Any approved", "Only sandbox", "Block sandbox"]}
                 />
               </details>
-              <p>
-                {bulk
-                  ? "Single-seller reservation. Unused funds return at closure."
-                  : "Setup is free. Each call requires a separate fixed-price x402 authorization."}
+              <p className="hint">
+                <ShieldCheck />{" "}
+                <span>
+                  {bulk
+                    ? "Single-seller reservation. Unused funds return at closure."
+                    : "Setup is free. Each call requires a separate fixed-price x402 authorization."}
+                </span>
               </p>
               {!user ? (
                 connect
@@ -888,67 +980,150 @@ export default function Exchange({ page }: { page: string }) {
               {!bulk && testPanel}
             </section>
             <div>
-              <section className="panel">
-                <h3>Route preview</h3>
+              <section className="panel preview">
+                <div className="line">
+                  <h3>
+                    <Route /> Route preview
+                  </h3>
+                  <span className="tag">{bulk ? "Bulk" : "x402"}</span>
+                </div>
                 {best ? (
                   <>
-                    <div className="line">
-                      <b>{best.label}</b>
-                      <small>{best.discount / 100}% off</small>
+                    <div className="estimate">
+                      <div className="line">
+                        <span className="supplier">
+                          <span className="avatar">
+                            {best.label.slice(0, 1).toUpperCase()}
+                          </span>
+                          {best.label}
+                          <CheckCircle2 size={15} />
+                        </span>
+                        <small>{best.discount / 100}% off</small>
+                      </div>
+                      <strong>
+                        {fmt(best.total)}{" "}
+                        <span>USDC {bulk ? "total" : "/ request"}</span>
+                      </strong>
+                      <p>
+                        {bulk
+                          ? fmt(units) + " reference units"
+                          : "128 input + 128 output tokens"}{" "}
+                        · Fee {fmt(best.fee)} USDC
+                      </p>
                     </div>
-                    <strong>
-                      {fmt(best.total)}{" "}
-                      <span>USDC {bulk ? "total" : "/ request"}</span>
-                    </strong>
-                    <p>
-                      {bulk
-                        ? fmt(units) + " units"
-                        : "Estimate for 128 input + 128 output tokens"}{" "}
-                      · fee {fmt(best.fee)}
-                      <br />
-                      Reference {fmt(best.units)} · {time(best.price_at)}
-                    </p>
-                    <p>
-                      {route.objective} · {route.ranked.length} eligible ·{" "}
-                      {best.ms === null
-                        ? "Latency pending"
-                        : Math.round(best.ms) + " ms"}{" "}
-                      · {Math.round(best.reliability * 100)}% smoothed
-                      reliability
-                    </p>
+                    <div className="metrics">
+                      <div>
+                        <span>
+                          <Server /> Eligible
+                        </span>
+                        <b>
+                          {route.ranked.length}{" "}
+                          {route.ranked.length === 1 ? "offer" : "offers"}
+                        </b>
+                      </div>
+                      <div>
+                        <span>
+                          <Clock3 /> Latency
+                        </span>
+                        <b>
+                          {best.ms == null
+                            ? "Pending"
+                            : Math.round(best.ms) + " ms"}
+                        </b>
+                      </div>
+                      <div>
+                        <span>
+                          <Activity /> Reliability
+                        </span>
+                        <b>
+                          {best.history
+                            ? Math.round(best.reliability * 100) + "%"
+                            : "Pending"}
+                        </b>
+                      </div>
+                    </div>
+                    <details className="breakdown">
+                      <summary>Price details</summary>
+                      <p>
+                        Reference value {fmt(best.units)} USDC ·{" "}
+                        {time(best.price_at)}
+                      </p>
+                      <p>
+                        Routing objective · {route.objective}. Reliability uses
+                        a smoothed success rate.
+                      </p>
+                    </details>
                   </>
                 ) : (
-                  <p>
+                  <p className="empty">
                     {route
                       ? "No eligible offers. Adjust filters or list supply."
                       : "Checking availability…"}
                   </p>
                 )}
               </section>
-              <section className="panel">
-                <h3>Order book</h3>
-                <p>Controlled sandbox · select an offer to pin it</p>
+              <section className="panel book">
+                <div className="line">
+                  <h3>
+                    <Layers /> Order book
+                  </h3>
+                  <span className="tag">Sandbox</span>
+                </div>
+                <div className="bookRow columnHead">
+                  <span>Seller</span>
+                  <span>Available</span>
+                  <span>Rate</span>
+                  <span>Discount</span>
+                  <span />
+                </div>
                 {allowed.map((o: any) => (
                   <button
                     key={o.id}
-                    className="row"
+                    className={
+                      "bookRow row " + (best?.id === o.id ? "chosen" : "")
+                    }
+                    aria-pressed={objective === "MANUAL" && offer === o.id}
+                    title={"Expires " + time(o.expires)}
                     onClick={() => {
                       F(o.id);
                       O("MANUAL");
+                      U(null);
                     }}
                   >
-                    <div>
-                      <b>{o.label}</b>
-                      <p>
-                        {route?.rejected?.[o.id] ||
-                          fmt(o.available) + " available"}
-                        <br />
-                        Expires {time(o.expires)}
-                      </p>
-                    </div>
-                    <b>{o.bps / 10000}×</b>
+                    <span className="supplier">
+                      <span className="avatar">
+                        {o.label.slice(0, 1).toUpperCase()}
+                      </span>
+                      {o.label}
+                    </span>
+                    <span>{fmt(o.available)}</span>
+                    <span>{o.bps / 10000}×</span>
+                    <span className="saving">{(10000 - o.bps) / 100}%</span>
+                    <ChevronRight />
+                    {route?.rejected?.[o.id] && (
+                      <span className="reason">{route.rejected[o.id]}</span>
+                    )}
                   </button>
                 ))}
+                {allowed.length > 0 && (
+                  <p className="caption">
+                    {objective === "MANUAL" ? (
+                      <button
+                        className="reset"
+                        onClick={() => {
+                          F("");
+                          O("PRICE");
+                          U(null);
+                        }}
+                      >
+                        Clear pinned offer
+                      </button>
+                    ) : (
+                      "Select a seller to pin the route."
+                    )}{" "}
+                    {best && "Offer expires " + time(best.expires)}
+                  </p>
+                )}
                 {!allowed.length && (
                   <a className="blue" href="/sell">
                     List capacity →
@@ -958,14 +1133,36 @@ export default function Exchange({ page }: { page: string }) {
             </div>
           </div>
         ) : !user ? (
-          <section className="panel">
-            <h2>{page}</h2>
-            {connect}
+          <section className="panel locked">
+            <div className="lockVisual">
+              <div>{page === "Sell" ? <Layers /> : <BriefcaseBusiness />}</div>
+            </div>
+            <div>
+              <h2>
+                {page === "Sell"
+                  ? "List your first offer"
+                  : page === "Portfolio"
+                    ? "Access your portfolio"
+                    : "Admin sign-in"}
+              </h2>
+              <p>
+                {page === "Sell"
+                  ? "Connect your wallet to set prices, publish approved capacity and track earnings."
+                  : "Sign in with your Stellar wallet to view your account."}
+              </p>
+              {connect}
+              <p className="hint">
+                <LockKeyhole size={15} /> Sign-in is free and requires no
+                payment.
+              </p>
+            </div>
           </section>
         ) : page === "Sell" ? (
           <div className="grid">
             <section className="panel">
-              <h2>List capacity</h2>
+              <h2>
+                <Layers /> List capacity
+              </h2>
               <p>
                 Controlled sandbox · dedicated credential issued automatically.
                 Maximum 100 reference units per pool.
@@ -1019,7 +1216,14 @@ export default function Exchange({ page }: { page: string }) {
             </section>
             <div>
               <section className="panel">
-                <h3>Your listings</h3>
+                <h3>
+                  <Server /> Your listings
+                </h3>
+                {!data["seller/offers"].some(
+                  (o: any) => o.status !== "ARCHIVED",
+                ) && (
+                  <p className="empty">Published offers will appear here.</p>
+                )}
                 {data["seller/offers"]
                   .filter((o: any) => o.status !== "ARCHIVED")
                   .map((o: any) => (
@@ -1027,6 +1231,15 @@ export default function Exchange({ page }: { page: string }) {
                       <b>
                         {o.label} · {o.approved ? o.status : "PENDING REVIEW"}
                       </b>
+                      <Meter
+                        remaining={o.available}
+                        total={String(
+                          BigInt(o.available) +
+                            BigInt(o.held) +
+                            BigInt(o.reserved) +
+                            BigInt(o.consumed),
+                        )}
+                      />
                       <p>
                         {o.model} · {o.bps / 10000}× · {o.live ? "x402 " : ""}
                         {o.bulk ? "Bulk" : ""}
@@ -1099,7 +1312,14 @@ export default function Exchange({ page }: { page: string }) {
                   ))}
               </section>
               <section className="panel">
-                <h3>Earnings · USDC</h3>
+                <h3>
+                  <CircleDollarSign /> Earnings · USDC
+                </h3>
+                {!data["seller/earnings"].length && (
+                  <p className="empty">
+                    Earnings appear here after your first paid request.
+                  </p>
+                )}
                 {data["seller/earnings"].map((e: any) => (
                   <article key={e.id}>
                     {e.label} · {fmt(e.paid)} paid ·{" "}
@@ -1168,9 +1388,16 @@ export default function Exchange({ page }: { page: string }) {
           <div className="grid">
             <div>
               <section className="panel">
-                <h2>API keys</h2>
+                <h2>
+                  <KeyRound /> API keys
+                </h2>
                 {secretBox}
                 <Clip value={origin + "/v1/chat/completions"} />
+                {!data.keys.length && (
+                  <p className="empty">
+                    Create a scoped API key in Swap to start making requests.
+                  </p>
+                )}
                 {data.keys.map((k: any) => (
                   <article key={k.id}>
                     <b>
@@ -1203,7 +1430,9 @@ export default function Exchange({ page }: { page: string }) {
                 </a>
               </section>
               <section className="panel">
-                <h3>Payment wallets</h3>
+                <h3>
+                  <Wallet /> Payment wallets
+                </h3>
                 <p>{user.wallet}</p>
                 {data["payment-wallets"].map((w: any) => (
                   <p key={w.wallet}>
@@ -1228,7 +1457,14 @@ export default function Exchange({ page }: { page: string }) {
             </div>
             <div>
               <section className="panel">
-                <h2>Allocations</h2>
+                <h2>
+                  <Database /> Allocations
+                </h2>
+                {!data.allocations.some(
+                  (a: any) => a.state !== "CANCELLED",
+                ) && (
+                  <p className="empty">You have no reserved capacity yet.</p>
+                )}
                 {data.allocations
                   .filter((a: any) => a.state !== "CANCELLED")
                   .map((a: any) => (
@@ -1236,6 +1472,7 @@ export default function Exchange({ page }: { page: string }) {
                       <b>
                         {a.snapshot.label} · {a.state}
                       </b>
+                      <Meter remaining={a.remaining} total={a.quantity} />
                       <p>
                         {fmt(a.remaining)} remaining · {fmt(a.consumed)}{" "}
                         consumed · {fmt(a.inflight)} in flight
@@ -1262,7 +1499,14 @@ export default function Exchange({ page }: { page: string }) {
                 </a>
               </section>
               <section className="panel">
-                <h3>Activity</h3>
+                <h3>
+                  <Activity /> Activity
+                </h3>
+                {!data.requests.length && (
+                  <p className="empty">
+                    Your requests and receipts will appear here.
+                  </p>
+                )}
                 {data.requests.map((r: any) => (
                   <article key={r.id}>
                     {r.label} · {r.state}
@@ -1280,9 +1524,12 @@ export default function Exchange({ page }: { page: string }) {
           </div>
         )}
       </fieldset>
-      <footer>
-        Sandbox inference · No monetary value · Usage attested by operator ·
-        Encrypted results retained 15 minutes
+      <footer className="wrap">
+        <Brand />
+        <p>
+          Sandbox inference · No monetary value · Usage attested by operator ·
+          Encrypted results retained 15 minutes
+        </p>
       </footer>
     </main>
   );
