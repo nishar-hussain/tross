@@ -1,7 +1,23 @@
 "use client";
-import { useState, useEffect, useRef, Fragment } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
+  Activity,
+  Box,
+  Boxes,
+  CheckCircle2,
+  ChevronRight,
+  CircleDollarSign,
+  Clock3,
+  Database,
+  ChevronDown,
+  Search,
+  X as Close,
+  LockKeyhole,
+  Route,
+  Server,
+  ShieldCheck,
+  Zap,
   Wallet,
   Check,
   Copy,
@@ -12,7 +28,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { createExchangeClient } from "../../../packages/x402-client";
-import { budget, price } from "../../../packages/shared/core";
+import { budget } from "../../../packages/shared/core";
 import Brand from "./brand";
 
 const fmt = (v: any = 0) => {
@@ -111,6 +127,113 @@ function Clip({ value }: { value: string }) {
     </button>
   );
 }
+type ModelRate = { model: string; input_rate: string; output_rate: string };
+function ModelPicker({
+  models,
+  model,
+  set,
+}: {
+  models: ModelRate[];
+  model: string;
+  set: (model: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [filter, search] = useState("");
+  const results = models.filter((m) =>
+    m.model.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  const current = models.find((m) => m.model === model);
+  return (
+    <div className="picker">
+      <span>Model</span>
+      <button
+        className="modelTrigger"
+        aria-label={"Choose model, " + model}
+        aria-haspopup="dialog"
+        onClick={() => {
+          search("");
+          dialog.current?.showModal();
+          input.current?.focus();
+        }}
+      >
+        <span className="modelIcon">
+          {model.includes("mini") ? <Box /> : <Boxes />}
+        </span>
+        <span>
+          {model}
+          <span className="subtext">Controlled sandbox</span>
+        </span>
+        <ChevronDown />
+      </button>
+      {current && (
+        <p className="rate">
+          Reference per 1M tokens · {fmt(current.input_rate)} in /{" "}
+          {fmt(current.output_rate)} out
+        </p>
+      )}
+      <dialog
+        ref={dialog}
+        className="wallet-dialog models"
+        aria-label="Select a model"
+      >
+        <div className="line">
+          <h3>Select a model</h3>
+          <button aria-label="Close" onClick={() => dialog.current?.close()}>
+            <Close />
+          </button>
+        </div>
+        <div className="search">
+          <Search size={17} />
+          <input
+            ref={input}
+            placeholder="Search models"
+            aria-label="Search models"
+            value={filter}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+        {results.map((m) => (
+          <button
+            key={m.model}
+            aria-pressed={model === m.model}
+            onClick={() => {
+              set(m.model);
+              dialog.current?.close();
+            }}
+          >
+            <span>
+              {m.model}
+              <span className="subtext">
+                {fmt(m.input_rate)} in / {fmt(m.output_rate)} out per 1M tokens
+              </span>
+            </span>
+            {model === m.model ? <Check /> : <ChevronRight />}
+          </button>
+        ))}
+        {!results.length && <p>No matching models.</p>}
+      </dialog>
+    </div>
+  );
+}
+function Meter({ remaining, total }: { remaining: string; total: string }) {
+  const pct =
+    BigInt(total) > 0n
+      ? Number((BigInt(remaining) * 10000n) / BigInt(total)) / 100
+      : 0;
+  return (
+    <div
+      className="meter"
+      role="meter"
+      aria-label="Remaining capacity"
+      aria-valuenow={pct}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div style={{ width: pct + "%" }} />
+    </div>
+  );
+}
 export default function Exchange({ page }: { page: string }) {
   const [data, D] = useState<any>({ offers: [], models: [] }),
     [busy, B] = useState(false),
@@ -134,7 +257,7 @@ export default function Exchange({ page }: { page: string }) {
     [clock, C] = useState(0),
     [profile, P] = useState(""),
     [existing, E] = useState("New key"),
-    [prompt, G] = useState("Hello Orbit"),
+    [prompt, G] = useState("Hello Tross"),
     [tokens, W] = useState("128"),
     [allocation, J] = useState(""),
     [output, Z] = useState<any>(),
@@ -231,6 +354,8 @@ export default function Exchange({ page }: { page: string }) {
   }
   useEffect(() => {
     Origin(location.origin);
+    const requestedModel = new URLSearchParams(location.search).get("model");
+    if (requestedModel) A(requestedModel);
     run(load);
     const timer = setInterval(() => {
       if (!document.hidden)
@@ -264,6 +389,9 @@ export default function Exchange({ page }: { page: string }) {
     const t = setInterval(() => C(Date.now()), 1000);
     return () => clearInterval(t);
   }, [quote]);
+  useEffect(() => {
+    U(null);
+  }, [prefs]);
   const best = route?.ranked?.[0];
   const walletDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -289,7 +417,7 @@ export default function Exchange({ page }: { page: string }) {
     P("");
     E("New key");
     Pool("New pool");
-    G("Hello Orbit");
+    G("Hello Tross");
     U(null);
     J("");
     Z(null);
@@ -414,15 +542,16 @@ export default function Exchange({ page }: { page: string }) {
     </button>
   );
   const models = (
-    <Field
-      label="Model"
-      value={model}
-      set={(m: string) => {
+    <ModelPicker
+      model={model}
+      models={data.models}
+      set={(m) => {
         A(m);
         F("");
         J("");
+        U(null);
+        if (objective === "MANUAL") O("PRICE");
       }}
-      options={data.models.map((x: any) => x.model)}
     />
   );
   const keys =
