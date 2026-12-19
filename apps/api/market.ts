@@ -9,9 +9,9 @@ import {
 import { randomUUID } from "node:crypto";
 export const book = (d: DB = db) =>
   d.rows(`select o.id,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,p.available,o.pool,
- 'controlled-demo' provider,'PLATFORM_CONTROLLED' verification,h.history,h.ms,h.blocked,h.updated,
+ pr.id provider,'PLATFORM_CONTROLLED' verification,h.history,h.ms,h.blocked,h.updated,
  o.cap-coalesce(u.held+u.consumed,0) left_today,m.input_rate,m.output_rate,m.version,m.created price_at
- from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join model_prices m on m.model=o.model and m.version=(select max(version) from model_prices where model=o.model)
+ from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model join model_prices m on m.model=o.model and m.version=(select max(version) from model_prices where model=o.model)
  left join offer_health h on h.offer=o.id left join offer_daily_usage u on u.offer=o.id and u.day=current_date
  where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by o.bps,o.created,o.id`);
 export async function daily(d: DB, o: any, q: string) {

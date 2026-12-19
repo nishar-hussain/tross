@@ -74,15 +74,19 @@ async function handle(req: Request, res: Response) {
     return {
       object: "list",
       data: await db.rows(
-        "select id,'model' object,'controlled-demo' owned_by from models",
+        "select distinct o.model id,'model' object,pr.id owned_by from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by o.model",
       ),
     };
   if (get && p === "/providers")
     return {
       simulation: demo,
       treasury,
-      models: await db.rows("select * from model_prices"),
-      providers: await db.rows("select * from providers"),
+      models: await db.rows(
+        "select distinct m.model,m.input_rate,m.output_rate,m.version,m.created from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model join model_prices m on m.model=o.model and m.version=(select max(v.version) from model_prices v where v.model=o.model) where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by m.model",
+      ),
+      providers: await db.rows(
+        "select distinct pr.id from providers pr join provider_models pm on pm.provider=pr.id join offers o on o.model=pm.model join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential and c.provider=pr.id where pr.enabled and o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by pr.id",
+      ),
     };
   if (
     get &&
@@ -246,24 +250,28 @@ async function handle(req: Request, res: Response) {
   if (p.startsWith("/seller/")) {
     const sub = parts[3];
     if (post && id === "credentials") {
-      check(!b.secret && !b.url && !b.apiKey, 422, "SANDBOX_ONLY");
-      check(b.attest === true && b.provider === "controlled-demo");
+      check(!b.secret && !b.url && !b.apiKey, 422, "UPSTREAM_CREDENTIALS_NOT_SUPPORTED");
+      check(b.attest === true && typeof b.provider === "string");
+      const provider = z.string().trim().min(1).max(120).regex(/^[-a-zA-Z0-9._/]+$/).parse(b.provider);
+      await db.rows("insert into providers(id,enabled) values($1,true) on conflict(id) do update set enabled=true", provider);
       const credential = sub ? uuid.parse(sub) : randomUUID(),
         secret = "sandbox_" + randomBytes(32).toString("hex");
-      const encrypted = seal(secret, credential + owner + "controlled-demo:v1");
+      const encrypted = seal(secret, credential + owner + b.provider + ":v1");
       await db.rows("update users set seller=true where id=$1", owner);
       if (sub)
         return db.one(
-          "update credentials set secret=$3,identity=$4 where owner=$1 and id=$2 returning id",
+        "update credentials set provider=$5,secret=$3,identity=$4 where owner=$1 and id=$2 returning id",
           owner,
           credential,
           encrypted,
           hash(secret),
+        provider,
         );
       return db.one(
-        "insert into credentials(id,owner,secret,identity,quota) values($1,$2,$3,$4,1000000000) returning id,status,quota",
+        "insert into credentials(id,owner,provider,secret,identity,quota) values($1,$2,$3,$4,$5,1000000000) returning id,status,quota",
         credential,
         owner,
+        b.provider,
         encrypted,
         hash(secret),
       );
@@ -305,12 +313,27 @@ async function handle(req: Request, res: Response) {
         422,
         "MODE_REQUIRED",
       );
+      const model = z.string().trim().min(1).max(120).regex(/^[-a-zA-Z0-9._/]+$/).parse(b.providerModelId);
+      const inputRate = atomic.parse(b.inputRate);
+      const outputRate = atomic.parse(b.outputRate);
+      await transaction(async (d) => {
+        check(await d.one("select 1 from supply_pools where id=$1 and owner=$2", b.poolId, owner), 404, "POOL_NOT_FOUND");
+        const provider = await d.one("select c.provider from supply_pools p join credentials c on c.id=p.credential where p.id=$1 and p.owner=$2", b.poolId, owner);
+        await d.rows("insert into models(id) values($1) on conflict do nothing", model);
+        await d.rows("insert into provider_models(provider,model) values($1,$2) on conflict do nothing", provider.provider, model);
+        const latest = await d.one("select version,input_rate,output_rate from model_prices where model=$1 order by version desc limit 1", model);
+        if (!latest) await d.rows("insert into model_prices(model,version,input_rate,output_rate) values($1,1,$2,$3)", model, inputRate, outputRate);
+        else if (String(latest.input_rate) !== inputRate || String(latest.output_rate) !== outputRate) {
+          const version = await d.one("select coalesce(max(version),0)+1 version from model_prices where model=$1", model);
+          await d.rows("insert into model_prices(model,version,input_rate,output_rate) values($1,$2,$3,$4)", model, version.version, inputRate, outputRate);
+        }
+      });
       return db.one(
         `insert into offers(owner,pool,model,label,bps,live,bulk,minimum,cap,expires)
  select owner,id,$3,$4,$5,$6,$7,$8,$9,$10 from supply_pools where owner=$1 and id=$2 and expires>=$10 returning *`,
         owner,
         b.poolId,
-        b.providerModelId,
+        model,
         z.string().trim().min(1).max(40).parse(b.label),
         z.int().min(500).max(10000).parse(b.multiplierBps),
         !!b.allowPayPerUse,

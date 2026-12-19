@@ -8,11 +8,7 @@ create table if not exists providers(id text primary key,enabled boolean default
 create table if not exists models(id text primary key);
 create table if not exists provider_models(provider text references providers,model text references models,primary key(provider,model));
 create table if not exists model_prices(model text references models,version int,input_rate bigint,output_rate bigint,created timestamptz default now(),primary key(model,version));
-insert into providers values('controlled-demo') on conflict do nothing;
-insert into models values ('demo-chat-v1'),('demo-mini-v1') on conflict do nothing;
-insert into provider_models select 'controlled-demo',id from models on conflict do nothing;
-insert into model_prices values ('demo-chat-v1',1,10000000,30000000),('demo-mini-v1',1,5000000,10000000) on conflict do nothing;
-create table if not exists credentials(id uuid primary key,owner uuid references users,secret text,identity text unique,status text default 'VERIFIED',quota numeric(38,0) check(quota>=0));
+create table if not exists credentials(id uuid primary key,owner uuid references users,provider text references providers,secret text,identity text unique,status text default 'VERIFIED',quota numeric(38,0) check(quota>=0));
 create table if not exists supply_pools(id uuid primary key default gen_random_uuid(),owner uuid references users,credential uuid unique references credentials,capacity numeric(38,0),available numeric(38,0),held numeric(38,0) default 0,reserved numeric(38,0) default 0,consumed numeric(38,0) default 0,expires timestamptz,approved boolean default false,check(capacity=available+held+reserved+consumed and least(available,held,reserved,consumed)>=0));
 create table if not exists offers(id uuid primary key default gen_random_uuid(),owner uuid references users,pool uuid references supply_pools,model text references models,label text,bps int check(bps between 500 and 10000),live boolean,bulk boolean,minimum numeric(38,0),cap numeric(38,0),expires timestamptz,status text default 'ACTIVE',created timestamptz default now(),version int default 1);
 create index if not exists market on offers(model,status,bps);

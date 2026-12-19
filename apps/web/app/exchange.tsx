@@ -162,7 +162,7 @@ function ModelPicker({
         </span>
         <span>
           {model}
-          <span className="subtext">Controlled sandbox</span>
+          <span className="subtext">Seller listed</span>
         </span>
         <ChevronDown />
       </button>
@@ -241,7 +241,7 @@ export default function Exchange({ page }: { page: string }) {
     [menu, M] = useState(false),
     [key, K] = useState(""),
     [secret, S] = useState(""),
-    [model, A] = useState("demo-chat-v1"),
+    [model, A] = useState(""),
     [bulk, T] = useState(false),
     [objective, O] = useState("PRICE"),
     [offer, F] = useState(""),
@@ -262,6 +262,10 @@ export default function Exchange({ page }: { page: string }) {
     [allocation, J] = useState(""),
     [output, Z] = useState<any>(),
     [label, Label] = useState(""),
+    [sellerProvider, SellerProvider] = useState(""),
+    [sellerModel, SellerModel] = useState(""),
+    [inputRate, InputRate] = useState("1"),
+    [outputRate, OutputRate] = useState("1"),
     [cap, Cap] = useState("100"),
     [bps, Bps] = useState("7000"),
     [days, Days] = useState("7"),
@@ -302,10 +306,7 @@ export default function Exchange({ page }: { page: string }) {
       : atomic(max),
     priceToleranceBps: Math.round(+tol * 100),
     maxLatencyMs: latency ? +latency : undefined,
-    allowedProviders:
-      provider === "Only sandbox" ? ["controlled-demo"] : undefined,
-    blockedProviders:
-      provider === "Block sandbox" ? ["controlled-demo"] : undefined,
+    allowedProviders: provider === "Any approved" ? undefined : [provider],
   };
   async function load() {
     const [catalog, market, user] = await Promise.all([
@@ -314,6 +315,17 @@ export default function Exchange({ page }: { page: string }) {
       api("me").catch(() => null),
     ]);
     const d: any = { ...catalog, ...market, user };
+    if (
+      !requestedModel &&
+      catalog.models.length &&
+      !catalog.models.some((m: any) => m.model === model)
+    )
+      A(catalog.models[0].model);
+    if (
+      requestedModel &&
+      catalog.models.some((m: any) => m.model === requestedModel)
+    )
+      A(requestedModel);
     if (user)
       await Promise.all(
         [
@@ -352,9 +364,12 @@ export default function Exchange({ page }: { page: string }) {
       B(false);
     }
   }
+  const requestedModel =
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("model");
   useEffect(() => {
     Origin(location.origin);
-    const requestedModel = new URLSearchParams(location.search).get("model");
     if (requestedModel) A(requestedModel);
     run(load);
     const timer = setInterval(() => {
@@ -504,10 +519,14 @@ export default function Exchange({ page }: { page: string }) {
   }
   async function publish() {
     const expiresAt = new Date(Date.now() + Number(days) * 86400000);
+    const listingModel = sellerModel.trim();
+    if (!listingModel) throw Error("Enter a model name");
+    if (!/^[-a-zA-Z0-9._/]{1,120}$/.test(listingModel))
+      throw Error("Use letters, numbers, dots, slashes, underscores or hyphens for the model name");
     let poolId = pool;
     if (pool === "New pool") {
       const c = await api("seller/credentials", {
-        provider: "controlled-demo",
+        provider: sellerProvider.trim(),
         attest,
       });
       poolId = (
@@ -522,7 +541,9 @@ export default function Exchange({ page }: { page: string }) {
     await api("seller/offers", {
       poolId,
       label,
-      providerModelId: model,
+      providerModelId: listingModel,
+      inputRate: atomic(inputRate),
+      outputRate: atomic(outputRate),
       multiplierBps: +bps,
       allowPayPerUse: modes !== "Bulk only",
       allowBulk: modes !== "Per use only",
@@ -542,17 +563,26 @@ export default function Exchange({ page }: { page: string }) {
     </button>
   );
   const models = (
-    <ModelPicker
-      model={model}
-      models={data.models}
-      set={(m) => {
-        A(m);
-        F("");
-        J("");
-        U(null);
-        if (objective === "MANUAL") O("PRICE");
-      }}
-    />
+    <>
+      {!data.models.some((m: any) => m.model === model) && (
+        <p className="empty">
+          No seller listed models yet. Ask a seller to publish an offer.
+        </p>
+      )}
+      {data.models.some((m: any) => m.model === model) && (
+        <ModelPicker
+          model={model}
+          models={data.models}
+          set={(m) => {
+            A(m);
+            F("");
+            J("");
+            U(null);
+            if (objective === "MANUAL") O("PRICE");
+          }}
+        />
+      )}
+    </>
   );
   const keys =
     data.keys
@@ -879,7 +909,10 @@ export default function Exchange({ page }: { page: string }) {
                   label="Provider"
                   value={provider}
                   set={V}
-                  options={["Any approved", "Only sandbox", "Block sandbox"]}
+                  options={[
+                    "Any approved",
+                    ...(data.providers || []).map((p: any) => p.id),
+                  ]}
                 />
               </details>
               <p className="hint">
@@ -923,7 +956,9 @@ export default function Exchange({ page }: { page: string }) {
                 ) : (
                   <button
                     className="primary full"
-                    disabled={!best}
+                    disabled={
+                      !best || !data.models.some((m: any) => m.model === model)
+                    }
                     onClick={() =>
                       run(async () =>
                         U(
@@ -949,7 +984,9 @@ export default function Exchange({ page }: { page: string }) {
                     />
                   )}
                   <button
-                    disabled={!best}
+                    disabled={
+                      !best || !data.models.some((m: any) => m.model === model)
+                    }
                     className="primary full"
                     onClick={() => run(configure)}
                   >
@@ -1163,12 +1200,14 @@ export default function Exchange({ page }: { page: string }) {
               <h2>
                 <Layers /> List capacity
               </h2>
-              <p>
-                Controlled sandbox · dedicated credential issued automatically.
-                Maximum 100 reference units per pool.
-              </p>
+              <p>Publish a model and capacity you are authorized to provide.</p>
+              {pool === "New pool" && (
+                <Field label="Provider identifier" value={sellerProvider} set={SellerProvider} />
+              )}
               <Field label="Public listing name" value={label} set={Label} />
-              {models}
+              <Field label="Model identifier" value={sellerModel} set={SellerModel} />
+              <Field label="Input reference rate · USDC per 1M tokens" value={inputRate} set={InputRate} />
+              <Field label="Output reference rate · USDC per 1M tokens" value={outputRate} set={OutputRate} />
               <Field
                 label="Supply"
                 value={pool}
@@ -1208,7 +1247,7 @@ export default function Exchange({ page }: { page: string }) {
               </label>
               <button
                 className="primary full"
-                disabled={!attest || !label}
+                disabled={!attest || !label || !sellerModel.trim() || (pool === "New pool" && !sellerProvider.trim())}
                 onClick={() => run(publish)}
               >
                 Publish at {Number(bps) / 10000}×
@@ -1291,7 +1330,12 @@ export default function Exchange({ page }: { page: string }) {
                                 data["seller/pools"].find(
                                   (p: any) => p.id === o.pool,
                                 ).credential,
-                              { attest: true, provider: "controlled-demo" },
+                              {
+                                attest: true,
+                                provider: data["seller/pools"].find(
+                                  (p: any) => p.id === o.pool,
+                                )?.provider,
+                              },
                             ),
                           )
                         }
@@ -1527,8 +1571,8 @@ export default function Exchange({ page }: { page: string }) {
       <footer className="wrap">
         <Brand />
         <p>
-          Sandbox inference · No monetary value · Usage attested by operator ·
-          Encrypted results retained 15 minutes
+          Seller-listed capacity · Usage metered by Tross · Encrypted results
+          retained 15 minutes
         </p>
       </footer>
     </main>

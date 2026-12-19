@@ -1,6 +1,6 @@
 # Tross API Exchange
 
-A two-sided API exchange with one scoped gateway key, pay-per-request quotes and prepaid allocations. The default build runs a deterministic text provider and **local simulated settlement**. The deployed Testnet contract is separate. The simulation sends no payments and generates no chain hashes.
+A two-sided API exchange with one scoped gateway key, pay-per-request quotes and prepaid allocations. Catalog models and offers are created by sellers. The default build uses **local simulated settlement** and a deterministic sandbox inference adapter. The deployed Testnet contract is separate. Simulation sends no payments and generates no chain hashes.
 
 [Implementation plan](IMPLEMENTATION_PLAN.md) · [Evidence and gaps](docs/STATUS.md) · [Landing](docs/landing.png) · [Swap](docs/swap.png) · [Mobile landing](docs/landing-mobile.png) · [Mobile Swap](docs/swap-mobile.png) · [Route inventory](docs/openapi.json)
 
@@ -12,13 +12,13 @@ Use Node 24, pnpm 10 and a running Docker daemon. Ports 3000, 4000 and 55439 mus
 pnpm install --frozen-lockfile && pnpm dev
 ```
 
-This generates a private local configuration on first launch, starts PostgreSQL 19, applies SQL, launches the API and worker, seeds Atlas and Nova, and serves [Tross](http://localhost:3000). In development, localhost and 127.0.0.1 work on the configured port. Sign in again if you switch hosts. Keep the database volume and .env together. The vault key is required to decrypt existing records. Use Stellar Wallets Kit with Freighter (Varial) or xBull to sign the Stellar Testnet challenge. For x402 authorization choose Freighter. LOCAL_DEMO controls simulated settlement and sandbox provisioning. Admin access requires the verified wallet matching ADMIN_ADDRESS. Seed and test scripts sign challenges with isolated test identities under .local/wallets. Never expose the local simulator to a public network.
+This generates a private local configuration on first launch, starts PostgreSQL 19, applies SQL, launches the API and worker, and serves [Tross](http://localhost:3000). In development, localhost and 127.0.0.1 work on the configured port. Sign in again if you switch hosts. Keep the database volume and .env together. The vault key is required to decrypt existing records. Use Stellar Wallets Kit with Freighter (Varial) or xBull to sign the Stellar Testnet challenge. For x402 authorization choose Freighter. LOCAL_DEMO controls simulated settlement and sandbox provisioning. Admin access requires the verified wallet matching ADMIN_ADDRESS. Seed and test scripts sign challenges with isolated test identities under .local/wallets. Never expose the local simulator to a public network.
 
-1. Open Swap, click **Connect wallet** and choose a wallet and approve the Testnet challenge and select **Get API credentials**. Save the one-time key privately. No stock or USDC is reserved during setup.
+1. First connect a seller wallet and publish a model listing under Sell. Then open Swap, connect a wallet, approve the Testnet challenge and select **Get API credentials**. Save the one-time key privately. No stock or USDC is reserved during setup.
 2. Expand **Test API request**. The simulated 402 challenge asks for explicit approval. The successful fixed price covers the requested bound, even when the actual output is shorter.
 3. Select **Buy capacity**, review and confirm. Send another request using the selected allocation. The worker pays cumulative usage. Portfolio shows the allocation, releases and activity. After a reload enter the saved key again.
-4. Use Sell with your own wallet to publish an offer, pause new sales or review earnings. Atlas and Nova are sample sellers. Visit /admin with the configured administrator wallet for reconciliation.
-5. Use the automated demo below to see three partial calls, accelerated expiry and refund. Interactive allocations last up to a day. All local prices are sandbox examples.
+4. Use Sell with your own wallet to publish an offer, pause new sales or review earnings. Visit /admin with the configured administrator wallet for reconciliation.
+5. The automated demo below creates temporary test listings in its isolated test database. Interactive allocations last up to a day.
 
 ## Programmatic access
 
@@ -32,7 +32,7 @@ curl -i http://localhost:3000/v1/chat/completions \
   -H "Idempotency-Key: $(uuidgen)" \
   -H 'X-API-Payment-Mode: x402' \
   -H 'Content-Type: application/json' \
-  -d '{"model":"demo-chat-v1","messages":[{"role":"user","content":"Hello"}],"max_tokens":128}'
+  -d '{"model":"your-listed-model","messages":[{"role":"user","content":"Hello"}],"max_tokens":128}'
 ```
 
 For prepaid calls change the mode to allocation and add X-Allocation-ID. The Testnet path uses the official x402 SDK to handle PAYMENT-REQUIRED, PAYMENT-SIGNATURE and PAYMENT-RESPONSE plus X-Quote-ID. Local simulations use a clearly separate confirmation token. Never blindly retry a pending debit with a new ID.
@@ -46,7 +46,7 @@ flowchart LR
   Agent --> API
   API --> DB[(PostgreSQL)]
   API --> Vault[Envelope encryption]
-  Vault --> Provider[Controlled provider]
+  Vault --> Provider[Provider adapter]
   API --> Payment[Stellar exact facilitator]
   Payment --> Stellar[Stellar Testnet]
   DB --> Worker[Outbox worker]

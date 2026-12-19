@@ -107,7 +107,7 @@ export default function Landing() {
           </div>
           <pre>
             <em>await</em> client.chat({"{"}
-            {"\n  "}model: <b>"demo-chat-v1"</b>,{"\n  "}messages: [{"{"} role:{" "}
+            {"\n  "}model: <b>"your-listed-model"</b>,{"\n  "}messages: [{"{"} role:{" "}
             <b>"user"</b>,{"\n    "}content: <b>"Hello Tross"</b> {"}"}],
             {"\n  "}max_tokens: <em>128</em>
             {"\n"}
@@ -117,7 +117,7 @@ export default function Landing() {
       </section>
       <footer className="wrap">
         <Brand />
-        <p>Sandbox demonstration · Testnet assets have no monetary value.</p>
+        <p>Seller-listed capacity · Stellar Testnet assets have no monetary value.</p>
         <a href="/swap">Open exchange ↗</a>
       </footer>
     </main>

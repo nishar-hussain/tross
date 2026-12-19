@@ -95,7 +95,6 @@ async function main() {
       signal: AbortSignal.timeout(1000),
     }).catch(() => null);
     if (r?.ok) {
-      await launch(["--import", "tsx", "scripts/seed.ts"]);
       void launch(
         [
           require.resolve("next/dist/bin/next"),

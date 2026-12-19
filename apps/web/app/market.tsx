@@ -61,7 +61,7 @@ export default function Market() {
           <p>Loading sandbox offers…</p>
         ) : !models.length ? (
           <p>
-            No active offers. <a href="/sell">List capacity →</a>
+            No seller offers are active. <a href="/sell">List capacity →</a>
           </p>
         ) : (
           models.slice(0, 5).map((m, i) => {
@@ -106,8 +106,8 @@ export default function Market() {
         )}
       </div>
       <p className="caption">
-        Controlled sandbox · Rates are relative to the model’s reference price.
-        Models can share a supply pool.
+        Offers published by sellers · Rates are relative to each model’s
+        seller declared reference price. Models can share a supply pool.
       </p>
     </section>
   );
