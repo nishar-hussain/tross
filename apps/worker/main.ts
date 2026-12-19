@@ -216,14 +216,14 @@ const lock = await pool.connect();
 lock.on("error", () => process.exit(1));
 if (demo && process.argv.includes("--standby")) {
   // Wait behind a standalone worker and take over only when its session ends.
-  console.log("Waiting for the Orbit worker lock…");
+  console.log("Waiting for the Tross worker lock…");
   await lock.query("select pg_advisory_lock(170341)");
 } else if (
   !(await lock.query("select pg_try_advisory_lock(170341) ok")).rows[0].ok
 ) {
   throw Error("Worker already running");
 }
-console.log("Orbit worker ready");
+console.log("Tross worker ready");
 for (;;) {
   try {
     await sweep();

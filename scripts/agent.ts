@@ -18,7 +18,7 @@ const client = createExchangeClient({
 const result = await client.chat(
   {
     model: e.EXCHANGE_MODEL || "demo-chat-v1",
-    messages: [{ role: "user", content: "Hello Orbit" }],
+    messages: [{ role: "user", content: "Hello Tross" }],
     max_tokens: 128,
     stream: false,
   },

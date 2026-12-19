@@ -79,7 +79,7 @@ async function main() {
   );
   if (!rows[0].acquired) {
     console.log(
-      "Orbit dev is already running or starting at http://localhost:3000",
+      "Tross dev is already running or starting at http://localhost:3000",
     );
     await lock.end();
     return;
@@ -114,7 +114,7 @@ async function main() {
     await delay(500);
   }
   throw new Error(
-    "Orbit API did not become ready. Skipping seed and web startup.",
+    "Tross API did not become ready. Skipping seed and web startup.",
   );
 }
 await main().catch(failed);
