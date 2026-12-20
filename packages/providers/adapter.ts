@@ -58,3 +58,81 @@ export function failure(code: number, retry?: string) {
     ),
   );
 }
+async function call(
+  p: string,
+  key: string,
+  path: "/key" | "/models" | "/chat/completions",
+  body?: unknown,
+): Promise<any> {
+  check(enabled(p), 403, "PROVIDER_DISABLED");
+  const authorization = "Bearer " + key,
+    signal = AbortSignal.timeout(15000);
+  try {
+    if (p === sandbox) {
+      const service = JSON.parse(
+        readFileSync(".local/controlled.json", "utf8"),
+      ).service;
+      const r = await fetch("http://127.0.0.1:4197" + path, {
+        method: body ? "POST" : "GET",
+        headers: { authorization, "x-service": service },
+        redirect: "error",
+        signal,
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw failure(r.status);
+      return await r.json();
+    }
+    const [ip] = await resolve4("openrouter.ai");
+    check(
+      ip &&
+        !/^(0|10|127|22[4-9]|23\d|24\d|25\d)\.|^(169\.254|172\.(1[6-9]|2\d|3[01])|192\.(0|168)|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|198\.(18|19))\./.test(
+          ip,
+        ),
+      503,
+      "EGRESS_DENIED",
+    );
+    return await new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          hostname: ip,
+          servername: "openrouter.ai",
+          agent: false,
+          path: "/api/v1" + path,
+          method: body ? "POST" : "GET",
+          headers: {
+            host: "openrouter.ai",
+            authorization,
+            "content-type": "application/json",
+          },
+          signal,
+        },
+        (res) => {
+          if (res.statusCode !== 200) {
+            res.destroy();
+            reject(failure(res.statusCode || 500, res.headers["retry-after"]));
+            return;
+          }
+          let raw = "";
+          res.setEncoding("utf8");
+          res.on("error", reject);
+          res.on("data", (s) => {
+            raw += s;
+            if (raw.length > 8e6) res.destroy(Error());
+          });
+          res.on("end", () => {
+            try {
+              resolve(JSON.parse(raw));
+            } catch {
+              reject(new Upstream("INTEGRITY_FAILURE", !!body));
+            }
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(body));
+    });
+  } catch (e) {
+    if (e instanceof Fault) throw e;
+    throw new Upstream(body ? "EXECUTION_UNKNOWN" : "TRANSIENT", !!body);
+  }
+}
