@@ -132,7 +132,6 @@ export async function reserve(
     limits,
   );
   for (const o of ranked) {
-    if (p.equalCost && p.equalCost !== o.total) continue;
     const pool = await d.one(
       "select * from supply_pools where id=$1 and approved and available>=$2 and expires>clock_timestamp() for update",
       o.pool,
@@ -145,6 +144,13 @@ export async function reserve(
       o.bps,
     );
     if (!seller || seller.id === buyer.id) continue;
+    if (
+      !(await book(d, o.id)).some(
+        (x) =>
+          x.version === o.version && BigInt(x.available) >= BigInt(o.units),
+      )
+    )
+      continue;
     if (!quantity) {
       try {
         await daily(d, o, o.units);
@@ -196,7 +202,7 @@ export async function reserve(
       );
     return q;
   }
-  throw new Fault(503, "NO_ELIGIBLE_SUPPLY");
+  throw new Fault(503, "NO_ELIGIBLE_OFFER");
 }
 export async function holdAllocation(
   d: DB,
