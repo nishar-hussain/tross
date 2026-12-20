@@ -45,6 +45,7 @@ export function createExchangeClient(opts: Options) {
           amount > remaining ||
           amount > BigInt(opts.maxPaymentAtomic) ||
           r.headers.get("X-Quote-ID") !== info.quoteId ||
+          !Number.isFinite(Date.parse(info.expires)) ||
           Date.parse(info.expires) <= Date.now()
         )
           throw Error("Invalid quote or spending limit exceeded");
@@ -80,6 +81,8 @@ export function createExchangeClient(opts: Options) {
             a.extra?.quoteId !== info.quoteId
           )
             throw Error("Payment terms mismatch");
+          if (Date.parse(info.expires) <= Date.now())
+            throw Error("Quote expired");
           const payload = await new ExactStellarScheme(
             opts.signer,
           ).createPaymentPayload(2, a);
