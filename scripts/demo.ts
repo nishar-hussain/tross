@@ -94,11 +94,11 @@ assert.equal(a.payouts.length, 3);
 assert.equal(BigInt(a.paid), (used * 8n) / 10n);
 assert.equal(BigInt(a.refunds[0].amount) + BigInt(a.paid), 800000n);
 assert.equal((await stock()).reserved, "0");
-const second = await seller("/seller/offers", args);
+await seller("/seller/offers", args, 409);
 const attempts = await Promise.allSettled(
   Array.from({ length: 50 }, (_, i) =>
     buyer("/bulk/quotes", {
-      offerId: i % 2 ? offerId : second.id,
+      offerId: offerId,
       quantityRefAtomic: "1000000",
     }),
   ),
@@ -111,7 +111,7 @@ await db.rows(
 );
 await wait(2500);
 assert.equal((await stock()).held, "0");
-for (const o of [offer, second])
+for (const o of [offer])
   await seller(
     "/seller/offers/" + o.id,
     { status: "ARCHIVED" },
