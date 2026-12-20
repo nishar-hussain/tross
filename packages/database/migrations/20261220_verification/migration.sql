@@ -15,3 +15,7 @@ create index if not exists verification_recent on verification_runs(credential,m
 create table if not exists verification_evidence(run uuid primary key references verification_runs,source text,details jsonb,observed timestamptz default now(),expires timestamptz);
 alter table offers add column if not exists revision int,add column if not exists reason text;
 create unique index if not exists one_listing on offers(pool,model) where revision is not null and status<>'ARCHIVED';
+alter table api_requests add column if not exists claimed_at timestamptz, add column if not exists delivered_at timestamptz,add column if not exists response_digest text;
+alter table payments add column if not exists authorization_id text unique, add column if not exists verified_at timestamptz default now(), add column if not exists confirmed_at timestamptz;
+create unique index if not exists one_transfer on payments(tx) where tx is not null;
+create index if not exists buyer_budget on api_requests(buyer,created);
