@@ -10,7 +10,7 @@
 | M1 | Fresh database startup, migrations, shell, SDK SEP-10 challenge tests, sessions, scopes and route profiles | Full access-control matrix, generated typed REST client, finer Nest domain module split |
 | M2 | Controlled quota, encrypted sandbox credentials, pool and offer lifecycle, seller listing, two sellers and two models | Provider permissions, managed KMS and third-party integration. No arbitrary provider key submission |
 | M3 | Integer pricing, six objectives, preview, locks, daily counters and shared-stock test | Full transient error breaker and half-open probes, 24-hour health aging, comprehensive search and pagination |
-| M4 | Gateway, local 402 confirmation, replay protection, encrypted cache, equal-cost fallback, refund path, embedded SDK facilitator code | Real exact proof, ledger transfer decoding, late facilitator recovery, external interoperability tests |
+| M4 | Gateway, local 402 confirmation, replay protection, encrypted cache, bound seller, refund path, embedded SDK facilitator code | Real exact proof, live transfer event verification, late facilitator recovery, external interoperability tests |
 | M5 | Rust escrow, unit lifecycle test, release WASM, real deployment and verified settings | Funded contract run, independent audit, TTL restoration rehearsal, generated bindings in place of hand-written calls |
 | M6 | Local binding purchase, repeat submission, allocation usage, three releases, expiry and refund | Freighter dual authorization, real confirmation and independent buyer escape on Testnet |
 | M7 | Transactional journals and outbox, retry, admin review, stock and escrow checks | Full chain cursor backfill, operational alerts, crash-after-send and sequence recovery proof, external close detection |
@@ -29,7 +29,7 @@ The app uses raw SQL for its runtime and an introspected Prisma schema. The web 
 | T04–06 | Passed deterministic health, budget, discount, model, latency and reliability tests. |
 | T07, T26 | Two offers shared a pool. Nine of 50 competing one-million-unit holds succeeded after earlier consumption. Stock returned after expiry. |
 | T08–10 | Local challenge and idempotency passed. Altered payload returned conflict. Live proof, wrong asset and late chain confirmation remain unverified. |
-| T11–12 | Equal-price fallback, definite failure refund and conservative UNKNOWN handling passed. Used an unreadable fixture credential to force uncertainty. Real upstream billing ambiguity remains untested. |
+| T11–12 | Single-attempt execution, definite failure refund and conservative UNKNOWN handling passed. Used an unreadable fixture credential to force uncertainty. Real upstream billing ambiguity remains untested. |
 | T13–16 | Local duplicate submission, premature use rejection, three partial calls, expiry rejection and precise remainder refund passed. |
 | T17–18 | Rust lifecycle covered authorization rejection, duplicate ID, overflow, pause, bounds, stale sequence, early close, grace boundary and one-time buyer escape. Funded independent exit remains open. |
 | T19–20 | Worker retry observed after correcting a SQL error. Final local reconciliation found zero unbalanced journals, inventory mismatches, pending jobs or unresolved payments. Crash after a real send remains open. |
@@ -44,7 +44,7 @@ Routing performance on Apple Silicon with Node 24 measured **1.29 ms p50 and 1.5
 
 ## Demo sequence
 
-1. Open Sell with a verified seller wallet. Compare its 0.7× offer with Nova at 0.8× in Swap. Show Nova’s two models drawing on one pool.
+1. Open Sell with a verified seller wallet. Verify two separate sandbox credentials and publish offers at different prices. Compare the resulting listings in Swap.
 2. Connect a separate buyer wallet using Freighter. Compare price and discount policies. Save a route and explain the separate wallet authorization. Keep the key hidden in recordings.
 3. Authorize an individual sandbox request. Explain fixed price and actual metered usage. Inspect the seller receipt.
 4. Buy capacity and use the allocation three times. Show the cumulative releases and remaining reference units in Portfolio.
