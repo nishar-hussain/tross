@@ -74,6 +74,13 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
   const data = await r.json();
   if (!r.ok) {
     const messages: Record<string, string> = {
+      AUTH_INVALID: "Replace this key. The provider rejected it.",
+      MODEL_NOT_AVAILABLE: "Select a model from the provider catalogue.",
+      FREE_MODEL_INELIGIBLE:
+        "Select a paid model. Free models cannot be listed.",
+      VERIFIED_CAP_EXCEEDED: "Lower the ceiling to the verified allowance.",
+      DUPLICATE_CREDENTIAL: "This key or quota domain is already registered.",
+      VERIFICATION_STALE: "Refresh verification before continuing.",
       ORIGIN_NOT_ALLOWED:
         "Open the platform from its configured web address and retry.",
       CHALLENGE_EXPIRED_OR_USED:
