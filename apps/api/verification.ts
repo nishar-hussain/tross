@@ -186,3 +186,140 @@ export async function evidence(owner: string, id: string, model?: string) {
     },
   };
 }
+export async function verifyModel(
+  owner: string,
+  id: string,
+  body: any,
+  recovery = false,
+) {
+  const { model } = z
+    .strictObject({ model: modelId, consent: z.literal(true) })
+    .parse(body);
+  const { c, run } = await transaction(async (d) => {
+    const c = await d.one(
+      "select c.* from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.id=$1 and c.owner=$2 and c.status='VERIFIED' for update of c",
+      uuid.parse(id),
+      owner,
+    );
+    check(c, 404, "INVALID_PROVIDER_KEY");
+    const outstanding = await d.one(
+      "select reserved+held n from supply_pools where credential=$1 for update",
+      id,
+    );
+    check(
+      !outstanding || BigInt(outstanding.n) === 0n,
+      409,
+      "OBLIGATIONS_ACTIVE",
+    );
+    const recent = await d.one(
+      "select status,model from verification_runs where credential=$1 and revision=$2 and (created>now()-interval '10 seconds' or (status='PROBING' and created>now()-interval '1 minute')) order by created desc limit 1",
+      id,
+      c.revision,
+    );
+    if (!recovery && recent?.status === "VERIFIED" && recent.model === model)
+      return { c, run: null };
+    check(!recent, 429, "PROBE_COOLDOWN");
+    check(
+      recovery ||
+        !(await d.one(
+          "select 1 from offer_health h join offers o on o.id=h.offer join supply_pools p on p.id=o.pool where p.credential=$1 and o.model=$2 and h.blocked>now()",
+          id,
+          model,
+        )),
+      429,
+      "COOLDOWN",
+    );
+    return {
+      c,
+      run: await d.one(
+        "insert into verification_runs(credential,revision,model,status) values($1,$2,$3,'PROBING') returning id",
+        id,
+        c.revision,
+        model,
+      ),
+    };
+  });
+  if (!run) return evidence(owner, id, model);
+  try {
+    const key = reveal(c),
+      meta = await inspect(c.provider, key),
+      m = paid(meta.models, model);
+    check(BigInt(meta.remaining) > 0n, 422, "QUOTA_EXHAUSTED");
+    await chatCall(
+      c.provider,
+      key,
+      m,
+      [{ role: "user", content: "Reply OK" }],
+      16,
+    );
+    const after = await inspect(c.provider, key),
+      controlled = c.provider === sandbox;
+    check(
+      after.domain === c.domain_ref && BigInt(after.remaining) > 0n,
+      422,
+      "QUOTA_EXHAUSTED",
+    );
+    await transaction(async (d) => {
+      check(
+        await d.one(
+          "update credentials set quota=$2,checked_at=now(),reason=null,next_check=now()+interval '5 minutes' where id=$1 and status='VERIFIED' and revision=$3 returning id",
+          id,
+          cap(c.provider, after.remaining),
+          c.revision,
+        ),
+      );
+      await d.rows(
+        "update verification_runs set status='VERIFIED',finished=now() where id=$1",
+        run.id,
+      );
+      await d.rows(
+        "insert into verification_evidence(run,source,details,expires) values($1,$2,$3,now()+make_interval(secs=>$4))",
+        run.id,
+        controlled ? "PLATFORM_CONTROLLED" : "PROVIDER_API",
+        {
+          ...m,
+          allowance: after.remaining,
+          balance: after.balance,
+          funding: controlled ? "SANDBOX" : "UNKNOWN",
+          isolation: controlled ? "CONTROLLED" : "UNKNOWN",
+        },
+        ttl,
+      );
+      await d.rows(
+        "update offer_health set blocked=null,failures=0 where offer in(select o.id from offers o join supply_pools p on p.id=o.pool where p.credential=$1 and o.model=$2)",
+        id,
+        model,
+      );
+      await d.rows(
+        "update offers set reason=null where reason is distinct from 'ADMIN_SUSPENDED' and pool in(select id from supply_pools where credential=$1) and model=$2",
+        id,
+        model,
+      );
+    });
+  } catch (e) {
+    const reason = e instanceof Fault ? e.message : "VERIFICATION_FAILED";
+    await db.rows(
+      "update verification_runs set status='FAILED',reason=$2,finished=now() where id=$1",
+      run.id,
+      reason,
+    );
+    await pause(id, reason);
+    throw e;
+  }
+  return evidence(owner, id, model);
+}
+async function pause(id: string, reason: string) {
+  if (
+    [
+      "AUTH_INVALID",
+      "ACCESS_DENIED",
+      "QUOTA_EXHAUSTED",
+      "RESTRICTED_PAID_KEY_REQUIRED",
+    ].includes(reason)
+  )
+    await db.rows(
+      "update credentials set reason=$2,status='INVALID' where id=$1 and status='VERIFIED'",
+      id,
+      reason,
+    );
+}
