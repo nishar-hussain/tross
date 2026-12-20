@@ -6,6 +6,7 @@ import {
   demo,
 } from "../../packages/database/index.ts";
 import {
+  solvent,
   purchased,
   transfer,
   checkDeal,
@@ -95,7 +96,18 @@ async function run(j: any) {
     );
   });
 }
+import { refresh } from "../api/verification.ts";
+let nextTreasury = 0;
 async function sweep() {
+  if (Date.now() > nextTreasury) {
+    nextTreasury = Date.now() + 60000;
+    if (!(await solvent().catch(() => false)))
+      await db.rows("update controls set paused=true");
+  }
+  await db.rows(
+    "update api_requests r set state='QUOTED' where state='VERIFYING' and claimed_at<now()-interval '2 minutes' and not exists(select 1 from payments where id=r.quote)",
+  );
+
   await db.rows("delete from response_cache where expires<=now()");
   await db.rows("delete from sessions where expires<=now()");
   await db.rows("delete from auth_challenges where expires<=now()");
