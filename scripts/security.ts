@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { actor, base } from "./fixtures.ts";
+import { actor, base, list } from "./fixtures.ts";
 import { Keypair, Networks, Transaction } from "@stellar/stellar-sdk";
 import { db, pool, demo } from "../packages/database/index.ts";
 import { createExchangeClient } from "../packages/x402-client/index.ts";
@@ -32,6 +32,7 @@ await db.rows(
   wallet,
 );
 assert.notEqual((await auth("verify", old)).status, 200);
+const { seller, offer } = await list("Atlas", 7000);
 const buyer = await actor("Buyer");
 const { key, id } = await buyer("/keys", {
   scopes: { models: ["demo-chat-v1"] },
@@ -59,4 +60,5 @@ await assert.rejects(client("5000").chat(body), /INVALID KEY/);
 console.log(
   "SEP-10 replay, network, expiry, client budget, secret redaction and key revocation passed",
 );
+await seller("/seller/offers/" + offer.id + "/close", {});
 await pool.end();
