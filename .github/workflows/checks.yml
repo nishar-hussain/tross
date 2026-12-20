@@ -16,7 +16,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: |
           pnpm exec tsx scripts/controlled.ts &
-          pnpm api &
+          LISTING_FIXTURES=true pnpm api &
           pnpm worker &
           pnpm exec next start apps/web &
           curl --retry 15 --retry-connrefused -fsS http://127.0.0.1:4000/health/ready
