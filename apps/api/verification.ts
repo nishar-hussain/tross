@@ -57,6 +57,61 @@ export async function draft(owner: string, body: any, replace?: string) {
   );
   const meta = await inspect(provider, secret);
   check(BigInt(meta.remaining) > 0n, 422, "QUOTA_EXHAUSTED");
+  if (replace) {
+    check(!old, 409, "DUPLICATE_CREDENTIAL");
+    const id = uuid.parse(replace);
+    await transaction(async (d) => {
+      const pool = await d.one(
+        "select * from supply_pools where credential=$1 and owner=$2 for update",
+        id,
+        owner,
+      );
+      check(
+        !pool ||
+          (!BigInt(pool.reserved) &&
+            !BigInt(pool.held) &&
+            BigInt(pool.available) <= BigInt(cap(provider, meta.remaining))),
+        409,
+        "POOL_IN_USE_OR_CAP_EXCEEDED",
+      );
+      const c = await d.one(
+        "select * from credentials where id=$1 and owner=$2 and provider=$3 and status<>'REVOKED' for update",
+        id,
+        owner,
+        provider,
+      );
+      check(c, 404, "CREDENTIAL_NOT_FOUND");
+      const revision = c.revision + 1;
+      await d.rows(
+        "update credentials set identity=$2,secret=$3,revision=$4,domain_ref=$5,quota=$6,status='VERIFIED',permission=$7,reason=null,checked_at=now(),next_check=now()+interval '5 minutes' where id=$1",
+        id,
+        identity,
+        seal(secret, id + owner + provider + ":v" + revision),
+        revision,
+        meta.domain,
+        cap(provider, meta.remaining),
+        provider === sandbox ? "APPROVED" : "PENDING_REVIEW",
+      );
+      await d.rows(
+        "update authorization_reviews set expires=least(expires,now()) where credential=$1",
+        id,
+      );
+      if (pool)
+        await d.rows(
+          "update offers set revision=$2,status='PAUSED',version=version+1 where pool=$1 and status<>'ARCHIVED'",
+          pool.id,
+          revision,
+        );
+    });
+    return {
+      id,
+      provider,
+      models: meta.models,
+      allowance: meta.remaining,
+      balance: meta.balance,
+      maximum: cap(provider, meta.remaining),
+    };
+  }
   if (!old && meta.domain) {
     const existing = await db.one(
       "select id,owner,status from credentials where provider=$1 and domain_ref=$2 and status<>'REVOKED'",
