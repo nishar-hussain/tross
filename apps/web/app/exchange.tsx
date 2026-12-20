@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
+  Plus,
   Activity,
   Box,
   Boxes,
@@ -74,6 +75,14 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
   const data = await r.json();
   if (!r.ok) {
     const messages: Record<string, string> = {
+      TESTNET_ACCOUNT_REQUIRED:
+        "Could not load your Stellar Testnet account. Check that it has Testnet XLM for fees and retry.",
+      INVALID_LISTING_SIGNATURE:
+        "Sign with the Stellar account connected to Tross.",
+      STELLAR_REJECTED:
+        "Stellar rejected the transaction. Check your Testnet XLM balance and sign the draft again.",
+      LISTING_CHANGED:
+        "This draft changed or the signature expired. Refresh and sign again.",
       AUTH_INVALID: "Replace this key. The provider rejected it.",
       MODEL_NOT_AVAILABLE: "Select a model from the provider catalogue.",
       FREE_MODEL_INELIGIBLE:
@@ -276,6 +285,9 @@ export default function Exchange({ page }: { page: string }) {
     [proof, setProof] = useState<any>(),
     [sellerModel, SellerModel] = useState(""),
     [cap, Cap] = useState(""),
+    [publishing, setPublishing] = useState(false),
+    [listingMessage, setListingMessage] = useState(""),
+    [publishNotice, setPublishNotice] = useState(false),
     [bps, Bps] = useState("7000"),
     [days, Days] = useState("7"),
     [attest, Attest] = useState(false),
@@ -365,6 +377,7 @@ export default function Exchange({ page }: { page: string }) {
   }
   async function run(f: () => Promise<any>) {
     if (busy) return;
+    setPublishNotice(f === publish);
     B(true);
     N("");
     try {
@@ -377,6 +390,7 @@ export default function Exchange({ page }: { page: string }) {
     }
   }
   useEffect(() => {
+    setListingMessage("");
     setRotation("");
     setProviderSecret("");
     setProof(null);
@@ -537,7 +551,102 @@ export default function Exchange({ page }: { page: string }) {
     T(false);
     N("Allocation active. Use a scoped key below.");
   }
+  const sellerPool =
+    credential &&
+    data["seller/pools"]?.find((x: any) => x.credential === credential.id);
+  const maximum = proof?.quota ?? credential?.maximum;
+  function publicationProblem() {
+    if (!attest) return "Confirm permission to list this capacity.";
+    if (!credential) return "Validate and save your provider key first.";
+    if (!sellerModel || proof?.model !== sellerModel)
+      return "Select a model and click Verify model.";
+    if (!proof.eligibility.x402)
+      return "Check the verification results and refresh the permission decision.";
+    if (Date.parse(proof.expires) <= Date.now())
+      return "Verification expired. Click Verify model again.";
+    if (modes !== "Per use only" && !proof.eligibility.bulk)
+      return "Select Per use only. This key is not eligible for bulk.";
+    if (!sellerPool) {
+      if (
+        atomic(cap.trim()) === "0" ||
+        BigInt(atomic(cap.trim())) > BigInt(maximum)
+      )
+        return (
+          "Enter a spending ceiling above 0 and at most " +
+          fmt(maximum) +
+          " units (up to 7 decimal places)."
+        );
+    } else if (Date.parse(sellerPool.expires) <= Date.now()) {
+      return "This supply pool has expired. Use a new dedicated key.";
+    }
+    if (!label.trim() || label.trim().length > 40)
+      return "Enter a public listing name of 1 to 40 characters.";
+    if (!Number.isInteger(+bps) || +bps < 500 || +bps > 10000)
+      return "Enter a whole price multiplier from 500 to 10000 basis points.";
+    if (modes !== "Per use only" && atomic(floor.trim()) === "0")
+      return "Enter a positive minimum bulk quantity.";
+    if (atomic(limit.trim()) === "0") return "Enter a positive daily limit.";
+    if (
+      !(+days > 0) ||
+      !Number.isFinite(new Date(Date.now() + Number(days) * 86400000).getTime())
+    )
+      return "Enter a valid number of days above zero.";
+    return "";
+  }
+  const publishHint = page === "Sell" && user ? publicationProblem() : "";
   async function publish() {
+    const problem = publicationProblem();
+    if (problem) throw Error(problem);
+    setListingMessage("");
+    setPublishing(true);
+    try {
+      await submitListing();
+    } catch (error) {
+      // A pool can already exist if the offer step failed. Reuse it on retry.
+      await load().catch(() => {});
+      throw error;
+    } finally {
+      setPublishing(false);
+    }
+  }
+  async function signListing(id: string) {
+    const path = "seller/offers/" + id;
+    N("Preparing your Stellar Testnet transaction…");
+    const prepared = await api(path + "/prepare", {});
+    if (!prepared.xdr) return prepared;
+    const wallet = await import("./wallet");
+    N(
+      "Approve the listing in your wallet. Maximum fee " +
+        fmt(prepared.fee) +
+        " Testnet XLM.",
+    );
+    let xdr: string;
+    try {
+      xdr = await wallet.signTransaction(prepared.xdr, user.wallet);
+    } catch (e) {
+      throw Error(
+        (e instanceof Error ? e.message : "Wallet approval cancelled.") +
+          " Your draft is saved under Your listings.",
+      );
+    }
+    N("Waiting for Stellar Testnet confirmation…");
+    return api(path + "/submit", { xdr });
+  }
+  async function finishListing(id: string) {
+    const result = await signListing(id);
+    if (result.status === "DRAFT")
+      throw Error(
+        "Stellar did not confirm this listing. Sign the draft again.",
+      );
+    N(
+      result.status === "SUBMITTED"
+        ? "Submitted to Testnet. Follow confirmation under Your listings."
+        : result.status === "PAUSED"
+          ? "Recorded on Testnet. Reverify before resuming sales."
+          : "Offer published on Stellar Testnet.",
+    );
+  }
+  async function submitListing() {
     const expiresAt = new Date(Date.now() + Number(days) * 86400000);
     const listingModel = sellerModel.trim();
     if (!listingModel) throw Error("Enter a model name");
@@ -547,20 +656,26 @@ export default function Exchange({ page }: { page: string }) {
       );
     if (!proof?.eligibility.x402 || proof.model !== listingModel)
       throw Error("Verify this model first");
-    let poolId = data["seller/pools"].find(
-      (x: any) => x.credential === credential.id,
-    )?.id;
+    let poolId = sellerPool?.id;
     if (!poolId) {
       poolId = (
         await api("seller/pools", {
           credentialId: credential.id,
-          capacity: atomic(cap),
+          capacity: atomic(cap.trim()),
           expiresAt,
         })
       ).id;
     }
-    const current = data["seller/pools"].find((x: any) => x.id === poolId);
-    await api("seller/offers", {
+    const current = sellerPool;
+    const pending = data["seller/offers"].find(
+      (o: any) =>
+        o.pool === poolId && o.model === listingModel && o.status === "DRAFT",
+    );
+    if (pending)
+      throw Error(
+        "A draft exists for this model. Use Sign and publish under Your listings, or cancel it to change the terms.",
+      );
+    const saved = await api("seller/offers", {
       poolId,
       label,
       providerModelId: listingModel,
@@ -568,19 +683,84 @@ export default function Exchange({ page }: { page: string }) {
       multiplierBps: +bps,
       allowPayPerUse: modes !== "Bulk only",
       allowBulk: modes !== "Per use only",
-      minBulkRefAtomic: atomic(floor),
-      dailyCapRefAtomic: atomic(limit),
+      minBulkRefAtomic: modes === "Per use only" ? "1" : atomic(floor.trim()),
+      dailyCapRefAtomic: atomic(limit.trim()),
       expiresAt:
         current && new Date(current.expires) < expiresAt
           ? current.expires
           : expiresAt,
     });
-    N("Offer published");
+    if (saved.status === "DRAFT") await finishListing(saved.id);
+    else N("Offer published");
+    Label("");
     setProof(null);
     setCredential(null);
     SellerModel("");
     Cap("");
     Attest(false);
+  }
+  const listingForm = useRef<HTMLElement>(null);
+  function startListing() {
+    if (
+      (providerSecret || credential || label.trim() || rotation) &&
+      !confirm(
+        "Clear the current form and start another listing? Saved drafts and listings will stay in Your listings.",
+      )
+    )
+      return;
+    setRotation("");
+    setProviderSecret("");
+    setCredential(null);
+    setProof(null);
+    SellerProvider(data.registry?.[0] || "controlled-demo");
+    SellerModel("");
+    Label("");
+    Cap("");
+    Bps("7000");
+    Modes("Both");
+    Floor("0.01");
+    Limit("100");
+    Days("7");
+    Attest(false);
+    setListingMessage("");
+    setPublishNotice(false);
+    N("");
+    listingForm.current
+      ?.querySelector("select")
+      ?.focus({ preventScroll: true });
+    listingForm.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  function cancelListing(o: any) {
+    const draft = o.status === "DRAFT";
+    if (
+      !confirm(
+        draft
+          ? "Cancel the draft “" +
+              o.label +
+              "”? This removes it from Your listings."
+          : "Cancel “" +
+              o.label +
+              "” and stop new sales? Existing allocations and the Stellar publication record will remain.",
+      )
+    )
+      return;
+    void run(async () => {
+      setListingMessage("");
+      try {
+        const rows = await api("seller/offers/" + o.id + "/close", {});
+        setListingMessage(
+          rows.some((row: any) => row.id === o.id)
+            ? (draft ? "Draft cancelled: " : "Listing cancelled: ") + o.label
+            : "This offer changed. Check its current status before cancelling again.",
+        );
+      } catch (error) {
+        setListingMessage(
+          error instanceof Error
+            ? error.message
+            : "Cancellation failed. Please try again.",
+        );
+      }
+    });
   }
   const connect = (
     <button className="primary full" disabled={busy} onClick={openWallet}>
@@ -826,7 +1006,7 @@ export default function Exchange({ page }: { page: string }) {
           ))}
         </div>
       )}
-      {notice && !menu && (
+      {notice && !menu && !publishNotice && (
         <button className="notice" role="status" onClick={() => N("")}>
           {notice} ×
         </button>
@@ -1223,8 +1403,8 @@ export default function Exchange({ page }: { page: string }) {
             </div>
           </section>
         ) : page === "Sell" ? (
-          <div className="grid">
-            <section className="panel">
+          <div className="grid sellerGrid">
+            <section className="panel listingForm" ref={listingForm}>
               <h2>
                 <Layers /> List capacity
               </h2>
@@ -1399,16 +1579,11 @@ export default function Exchange({ page }: { page: string }) {
                       )}
                     </article>
                   )}
-                  {data["seller/pools"].some(
-                    (x: any) => x.credential === credential.id,
-                  ) ? (
+                  {sellerPool ? (
                     <p>Shares your existing pool and its expiry.</p>
                   ) : (
                     <Field
-                      label={
-                        "Spending ceiling · maximum " +
-                        fmt(proof?.quota || credential.maximum)
-                      }
+                      label={"Spending ceiling · maximum " + fmt(maximum)}
                       value={cap}
                       set={Cap}
                     />
@@ -1431,28 +1606,94 @@ export default function Exchange({ page }: { page: string }) {
                     : ["Per use only"]
                 }
               />
-              <Field label="Minimum bulk quantity" value={floor} set={Floor} />
+              {modes !== "Per use only" && (
+                <Field
+                  label="Minimum bulk quantity"
+                  value={floor}
+                  set={Floor}
+                />
+              )}
               <Field label="Daily limit" value={limit} set={Limit} />
               <Field label="Validity · days" value={days} set={Days} />
 
+              {data.listingRegistry && (
+                <article>
+                  <b>USDC · Stellar Testnet</b>
+                  <p>
+                    Seller wallet {short(user.wallet)} · Payout{" "}
+                    {short(user.payout || user.wallet)}
+                  </p>
+                  <p>
+                    Publishing records your wallet, model, rate and expiry in
+                    the{" "}
+                    <a
+                      className="blue"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={
+                        "https://stellar.expert/explorer/testnet/contract/" +
+                        data.listingRegistry
+                      }
+                    >
+                      listing registry
+                    </a>
+                    . Your wallet pays a network fee in Testnet XLM. No USDC is
+                    transferred at listing.
+                  </p>
+                  <p>
+                    {local ? "Buyer payments and payouts are simulated. " : ""}
+                    The exchange supports{" "}
+                    <a
+                      className="blue"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={
+                        "https://stellar.expert/explorer/testnet/contract/" +
+                        data.settlementAsset
+                      }
+                    >
+                      Testnet USDC
+                    </a>{" "}
+                    only.
+                  </p>
+                </article>
+              )}
+              <div id="publish-feedback" aria-live="polite">
+                {notice && publishNotice && !menu && (
+                  <button className="notice" onClick={() => N("")}>
+                    {notice} ×
+                  </button>
+                )}
+                {!busy && publishHint && (credential || !notice) && (
+                  <p>{publishHint}</p>
+                )}
+              </div>
               <button
                 className="primary full"
-                disabled={
-                  !attest ||
-                  !label ||
-                  !proof?.eligibility.x402 ||
-                  (modes !== "Per use only" && !proof?.eligibility.bulk)
-                }
+                aria-describedby="publish-feedback"
+                disabled={!!publishHint}
                 onClick={() => run(publish)}
               >
-                Publish at {Number(bps) / 10000}×
+                {publishing
+                  ? "Publishing…"
+                  : (data.listingRegistry
+                      ? "Sign & publish at "
+                      : "Publish at ") +
+                    Number(bps) / 10000 +
+                    "×"}
               </button>
             </section>
-            <div>
-              <section className="panel">
-                <h3>
-                  <Server /> Your listings
-                </h3>
+            <div className="sellerInventory">
+              <section className="panel" id="seller-listings">
+                <div className="listingActions">
+                  <h3>
+                    <Server /> Your listings
+                  </h3>
+                  <button className="primary" onClick={startListing}>
+                    <Plus /> Create another listing
+                  </button>
+                </div>
+                {listingMessage && <p role="status">{listingMessage}</p>}
                 {!data["seller/offers"].some(
                   (o: any) => o.status !== "ARCHIVED",
                 ) && (
@@ -1462,12 +1703,23 @@ export default function Exchange({ page }: { page: string }) {
                   .filter((o: any) => o.status !== "ARCHIVED")
                   .map((o: any) => (
                     <article key={o.id}>
-                      <b>
-                        {o.label} ·{" "}
-                        {o.status === "ACTIVE" && !o.listed
-                          ? "OFF MARKET"
-                          : o.status}
-                      </b>
+                      <div className="listingActions">
+                        <b>
+                          {o.label} ·{" "}
+                          {o.status === "ACTIVE" && !o.listed
+                            ? "OFF MARKET"
+                            : o.status}
+                        </b>
+                        <button
+                          className="cancelListing"
+                          disabled={o.status === "SUBMITTED"}
+                          onClick={() => cancelListing(o)}
+                        >
+                          {o.status === "DRAFT"
+                            ? "Cancel draft"
+                            : "Cancel listing"}
+                        </button>
+                      </div>
                       <Meter
                         remaining={o.available}
                         total={String(
@@ -1487,86 +1739,112 @@ export default function Exchange({ page }: { page: string }) {
                         <br />
                         Expires {time(o.expires)}
                       </p>
-                      <button
-                        onClick={() =>
-                          run(() =>
-                            api(
-                              "seller/offers/" + o.id,
-                              {
-                                status:
-                                  o.status === "ACTIVE" ? "PAUSED" : "ACTIVE",
-                              },
-                              "PATCH",
-                            ),
-                          )
-                        }
-                      >
-                        {o.status === "ACTIVE" ? "Pause" : "Resume"}
-                      </button>{" "}
-                      <button
-                        onClick={() => {
-                          const v = window.prompt(
-                            "New price in basis points",
-                            o.bps,
-                          );
-                          if (v)
-                            run(() =>
-                              api(
-                                "seller/offers/" + o.id,
-                                { multiplierBps: +v },
-                                "PATCH",
-                              ),
-                            );
-                        }}
-                      >
-                        Edit price
-                      </button>{" "}
-                      <button
-                        onClick={() => {
-                          const p = data["seller/pools"].find(
-                            (p: any) => p.id === o.pool,
-                          );
-                          setRotation(p.credential);
-                          SellerProvider(p.provider);
-                          setProviderSecret("");
-                          setCredential(null);
-                          setProof(null);
-                          Attest(false);
-                          window.scrollTo({ top: 0, behavior: "smooth" });
-                        }}
-                      >
-                        Replace key
-                      </button>{" "}
-                      <button
-                        onClick={() =>
-                          confirm(
-                            "Run another metered verification probe? This may use real credits.",
-                          ) &&
-                          run(async () => {
-                            await api(
-                              "seller/credentials/" +
-                                data["seller/pools"].find(
-                                  (p: any) => p.id === o.pool,
-                                ).credential +
-                                "/verify",
-                              { model: o.model, consent: true },
-                            );
-                            N("Model verified");
-                          })
-                        }
-                      >
-                        Reverify
-                      </button>{" "}
-                      <button
-                        onClick={() =>
-                          confirm(
-                            "Archive this offer? Existing allocations stay active.",
-                          ) &&
-                          run(() => api("seller/offers/" + o.id + "/close", {}))
-                        }
-                      >
-                        Archive
-                      </button>
+                      {o.listing_tx && (
+                        <p>Stellar Testnet · USDC · {tx(o.listing_tx)}</p>
+                      )}
+                      {o.status === "SUBMITTED" ? (
+                        <p role="status">
+                          Waiting for Testnet confirmation. Cancellation will be
+                          available afterward.
+                        </p>
+                      ) : (
+                        <>
+                          {o.status === "DRAFT" ? (
+                            <button
+                              className="primary"
+                              onClick={() => run(() => finishListing(o.id))}
+                            >
+                              Sign and publish
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() =>
+                                  run(() =>
+                                    api(
+                                      "seller/offers/" + o.id,
+                                      {
+                                        status:
+                                          o.status === "ACTIVE"
+                                            ? "PAUSED"
+                                            : "ACTIVE",
+                                      },
+                                      "PATCH",
+                                    ),
+                                  )
+                                }
+                              >
+                                {o.status === "ACTIVE" ? "Pause" : "Resume"}
+                              </button>{" "}
+                              {!o.listing_tx && (
+                                <button
+                                  onClick={() => {
+                                    const v = window.prompt(
+                                      "New price in basis points",
+                                      o.bps,
+                                    );
+                                    if (v)
+                                      run(() =>
+                                        api(
+                                          "seller/offers/" + o.id,
+                                          { multiplierBps: +v },
+                                          "PATCH",
+                                        ),
+                                      );
+                                  }}
+                                >
+                                  Edit price
+                                </button>
+                              )}
+                              {o.listing_tx && (
+                                <small>
+                                  To change the signed price, cancel and publish
+                                  a new listing.
+                                </small>
+                              )}
+                            </>
+                          )}
+                          <button
+                            onClick={() => {
+                              const p = data["seller/pools"].find(
+                                (p: any) => p.id === o.pool,
+                              );
+                              setRotation(p.credential);
+                              SellerProvider(p.provider);
+                              setProviderSecret("");
+                              setCredential(null);
+                              setProof(null);
+                              Attest(false);
+                              listingForm.current?.scrollIntoView({
+                                block: "start",
+                                behavior: "smooth",
+                              });
+                            }}
+                          >
+                            Replace key
+                          </button>{" "}
+                          <button
+                            onClick={() =>
+                              confirm(
+                                "Run another metered verification probe? This may use real credits.",
+                              ) &&
+                              run(async () => {
+                                await api(
+                                  "seller/credentials/" +
+                                    data["seller/pools"].find(
+                                      (p: any) => p.id === o.pool,
+                                    ).credential +
+                                    "/verify",
+                                  { model: o.model, consent: true },
+                                );
+                                N("Model verified");
+                              })
+                            }
+                          >
+                            Reverify
+                          </button>{" "}
+                        </>
+                      )}
                     </article>
                   ))}
               </section>

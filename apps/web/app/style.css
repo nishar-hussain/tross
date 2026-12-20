@@ -1313,3 +1313,34 @@ strong span {
     width: 92%;
   }
 }
+
+.listingForm {
+  scroll-margin-top: 96px;
+}
+.listingActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.listingActions b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cancelListing {
+  color: #a62f22;
+  border-color: #edc6bf;
+}
+.cancelListing:enabled:hover {
+  background: #fff2ef;
+  border-color: #cf8175;
+}
+@media (max-width: 800px) {
+  .sellerGrid .sellerInventory {
+    display: contents;
+  }
+  #seller-listings {
+    order: -1;
+  }
+}
