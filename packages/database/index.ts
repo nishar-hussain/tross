@@ -1,6 +1,18 @@
 import pg from "pg";
 import { existsSync } from "node:fs";
 if (existsSync(".env")) process.loadEnvFile();
+import { readFileSync } from "node:fs";
+for (const name of [
+  "VAULT_KEY",
+  "FINGERPRINT_KEY",
+  "FACILITATOR_SECRET",
+  "TREASURY_SECRET",
+  "OPERATOR_SECRET",
+  "AUTH_SECRET",
+]) {
+  const ref = process.env[name + "_REF"];
+  if (ref) process.env[name] = readFileSync(ref, "utf8").trim();
+}
 export const env = process.env,
   demo = env.LOCAL_DEMO === "true";
 if (
