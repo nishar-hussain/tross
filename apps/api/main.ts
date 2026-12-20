@@ -40,6 +40,7 @@ const rates = new Map<string, number>();
 const scopes = z.strictObject({
   mode: z.enum(["x402", "allocation", "both"]).optional(),
   models: z.array(z.string()).optional(),
+  budgetAtomic: atomic.optional(),
   daily: z.int().positive().optional(),
   maxTotalAtomic: atomic.optional(),
   allocations: z.array(uuid).optional(),
@@ -164,7 +165,7 @@ async function handle(req: Request, res: Response) {
     req.get("authorization")?.startsWith("Bearer ")
   ) {
     const r = await db.one(
-      "select r.id,r.state,r.payment,r.created,q.tx,u.actual from api_requests r join api_keys k on k.id=r.key join users owner on owner.id=k.owner join quotes q on q.id=r.quote left join usage_records u on u.request=r.id where r.id=$1 and k.hash=$2 and owner.wallet not like 'local:%' and not k.revoked and (k.expires is null or k.expires>now())",
+      "select r.* from request_receipts r join api_keys k on k.id=r.key where r.id=$1 and k.hash=$2 and not k.revoked and (k.expires is null or k.expires>now())",
       uuid.parse(id),
       hash(req.get("authorization")!.slice(7)),
     );
@@ -495,7 +496,7 @@ async function handle(req: Request, res: Response) {
   }
   if (get && parts[1] === "requests")
     return db.rows(
-      `select r.id,r.created,r.state,r.payment,q.mode,q.tx,q.snapshot->>'label' label,q.amount,u.actual,(select json_agg(f) from refunds f where f.quote=q.id) refunds from api_requests r join quotes q on q.id=r.quote left join usage_records u on u.request=r.id where (r.buyer=$1 or q.seller=$1) and ($2::uuid is null or r.id=$2) order by created desc limit 100`,
+      `select * from request_receipts where buyer=$1 and ($2::uuid is null or id=$2) order by created desc limit 100`,
       owner,
       id,
     );
