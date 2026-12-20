@@ -19,3 +19,8 @@ alter table api_requests add column if not exists claimed_at timestamptz, add co
 alter table payments add column if not exists authorization_id text unique, add column if not exists verified_at timestamptz default now(), add column if not exists confirmed_at timestamptz;
 create unique index if not exists one_transfer on payments(tx) where tx is not null;
 create index if not exists buyer_budget on api_requests(buyer,created);
+create or replace view request_receipts as select r.id,r.buyer,r.key,r.state,r.payment,r.created,q.mode,q.tx,q.snapshot->>'label' label,q.snapshot->>'model' model,q.amount,u.actual,
+(select json_agg(f) from refunds f where f.quote=q.id) refunds,
+(select json_agg(f) from payouts f where f.quote=q.id) payouts,
+(select json_agg(json_build_object('kind',kind,'state',state)) from outbox_jobs where quote=q.id) jobs
+from api_requests r join quotes q on q.id=r.quote left join usage_records u on u.request=r.id;
