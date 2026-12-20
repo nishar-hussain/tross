@@ -85,6 +85,7 @@ async function main() {
     return;
   }
   await launch(["--import", "tsx", "packages/database/migrate.ts"]);
+  void launch(["--import", "tsx", "scripts/controlled.ts"], true).catch(failed);
   void launch(["--import", "tsx", "apps/api/main.ts"], true).catch(failed);
   void launch(
     ["--import", "tsx", "apps/worker/main.ts", "--standby"],
@@ -112,8 +113,6 @@ async function main() {
     }
     await delay(500);
   }
-  throw new Error(
-    "Tross API did not become ready. Skipping seed and web startup.",
-  );
+  throw new Error("Tross API did not become ready. Skipping web startup.");
 }
 await main().catch(failed);
