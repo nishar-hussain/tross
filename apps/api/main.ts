@@ -127,16 +127,20 @@ async function handle(req: Request, res: Response) {
           (!req.query.healthy || !o.blocked || o.blocked <= new Date()),
       );
     return {
-      offers,
+      offers: offers.map(publicOffer),
       available: [
-        ...new Map(offers.map((o) => [o.pool, BigInt(o.available)])).values(),
+        ...new Map(
+          offers
+            .filter((o) => o.provider === sandbox)
+            .map((o) => [o.pool, BigInt(o.available)]),
+        ).values(),
       ]
         .reduce((a, b) => a + b, 0n)
         .toString(),
     };
   }
-  if (post && p === "/routes/preview")
-    return rank(
+  if (post && p === "/routes/preview") {
+    const result = rank(
       await book(),
       policy.parse(b.policy),
       b.mode || "x402",
@@ -144,6 +148,8 @@ async function handle(req: Request, res: Response) {
       128,
       b.quantity && atomic.parse(b.quantity),
     );
+    return { ...result, ranked: result.ranked.map(publicOffer) };
+  }
   if (
     post &&
     /^\/(auth|payment-wallets|payout-wallet)\/(challenge|verify)$/.test(p)
