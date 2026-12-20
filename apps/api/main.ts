@@ -178,7 +178,7 @@ async function handle(req: Request, res: Response) {
     await db.rows(
       "insert into audit_events(actor,action,entity) values($1,$2,$3)",
       owner,
-      method + " " + parts[1],
+      method + " " + parts[1] + (id === "credentials" ? "/credentials" : ""),
       uuid.safeParse(id).success ? id : null,
     );
   if (post && p === "/auth/logout") {
@@ -276,34 +276,20 @@ async function handle(req: Request, res: Response) {
   }
   if (p.startsWith("/seller/")) {
     const sub = parts[3];
-    if (post && id === "credentials") {
-      check(!b.secret && !b.url && !b.apiKey, 422, "UPSTREAM_CREDENTIALS_NOT_SUPPORTED");
-      check(b.attest === true && typeof b.provider === "string");
-      const provider = z.string().trim().min(1).max(120).regex(/^[-a-zA-Z0-9._/]+$/).parse(b.provider);
-      await db.rows("insert into providers(id,enabled) values($1,true) on conflict(id) do update set enabled=true", provider);
-      const credential = sub ? uuid.parse(sub) : randomUUID(),
-        secret = "sandbox_" + randomBytes(32).toString("hex");
-      const encrypted = seal(secret, credential + owner + b.provider + ":v1");
-      await db.rows("update users set seller=true where id=$1", owner);
-      if (sub)
-        return db.one(
-        "update credentials set provider=$5,secret=$3,identity=$4 where owner=$1 and id=$2 returning id",
-          owner,
-          credential,
-          encrypted,
-          hash(secret),
-        provider,
-        );
-      return db.one(
-        "insert into credentials(id,owner,provider,secret,identity,quota) values($1,$2,$3,$4,$5,1000000000) returning id,status,quota",
-        credential,
+    if (id === "credentials" && post) {
+      const count = await db.one(
+        "select count(*) n from audit_events where actor=$1 and action='POST seller/credentials' and created>now()-interval '1 minute'",
         owner,
-        b.provider,
-        encrypted,
-        hash(secret),
       );
+      check(+count.n <= 24, 429, "VERIFICATION_LIMIT");
     }
-    if (del && id === "credentials")
+    if (id === "credentials") {
+      if (post && !parts[4]) return draft(owner, b, sub);
+      if (post && parts[4] === "verify") return verifyModel(owner, sub, b);
+      if (get && parts[4] === "verification")
+        return evidence(owner, sub, req.query.model as string);
+    }
+    if (del && id === "credentials" && sub)
       return transaction(async (d) => {
         const c = await d.one(
           "update credentials set status='REVOKED',secret=null where owner=$1 and id=$2 returning id",
