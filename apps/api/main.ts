@@ -612,6 +612,15 @@ async function handle(req: Request, res: Response) {
     if (get && id === "reconcile")
       return {
         summary: await reconcile(),
+        verification: await db.rows(
+          "select id,provider,permission,status,reason,checked_at from credentials where revision>0 and provider='openrouter'",
+        ),
+        metrics: await db.rows(
+          "select status,reason,count(*) from verification_runs group by status,reason",
+        ),
+        liabilities: await db.rows(
+          "select kind,state,count(*),min(due) oldest from outbox_jobs group by kind,state",
+        ),
         requests: await db.rows(
           "select id,state,payment from api_requests where state='UNKNOWN'",
         ),
