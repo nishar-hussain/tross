@@ -1,5 +1,6 @@
 import {
   Address,
+  StrKey,
   Asset,
   authorizeEntry,
   Contract,
@@ -191,7 +192,7 @@ export async function settle(q: any, payload: any) {
     "UNKNOWN_PAYMENT",
   );
   await db.rows("update payments set tx=$2 where id=$1", q.id, r.transaction);
-  await confirm(r.transaction);
+  await confirmPayment(q, r.transaction);
   return r;
 }
 export async function prepare(q: any) {
@@ -362,4 +363,72 @@ export async function purchased(q: any) {
     "LEDGER_PENDING",
   );
   return state.entries.length > 0;
+}
+
+export async function solvent() {
+  if (demo) return true;
+  const t = await build(
+    key("OPERATOR").publicKey(),
+    new Contract(token).call("balance", addr(treasury)),
+  );
+  const r = await server.simulateTransaction(t);
+  check(
+    rpc.Api.isSimulationSuccess(r) && r.result,
+    503,
+    "TREASURY_UNAVAILABLE",
+  );
+  const liability = await db.one(
+    "select coalesce(sum(delta),0) n from ledger_entries where account='treasury'",
+  );
+  return BigInt(scValToNative(r.result.retval)) >= BigInt(liability.n);
+}
+
+export async function confirmPayment(q: any, tx: string) {
+  const result = await confirm(tx);
+  const envelope = TransactionBuilder.fromXDR(
+    result.envelopeXdr.toXDR("base64"),
+    pass,
+  );
+  const inner =
+    "innerTransaction" in envelope ? envelope.innerTransaction : envelope;
+  const op = inner.operations[0];
+  check(
+    op.type === "invokeHostFunction" && op.auth?.length === 1,
+    409,
+    "TRANSFER_MISMATCH",
+  );
+  const auth = op.auth[0].credentials;
+  const address =
+    "address" in auth
+      ? auth.address
+      : "addressV2" in auth
+        ? auth.addressV2
+        : null;
+  check(
+    address &&
+      (await db.one(
+        "select 1 from payments where id=$1 and authorization_id=$2",
+        q.id,
+        hash(q.payer + ":" + address.nonce.toString()),
+      )),
+    409,
+    "AUTHORIZATION_MISMATCH",
+  );
+  const events = result.events.contractEventsXdr.flat().filter((event) => {
+    if (
+      !event.contractId ||
+      StrKey.encodeContract(Buffer.from(event.contractId.value)) !== token
+    )
+      return false;
+    const { topics, data } = event.body.v0;
+    const [action, from, to] = topics.map((x) => scValToNative(x));
+    const value = scValToNative(data);
+    return (
+      action === "transfer" &&
+      from === q.payer &&
+      to === treasury &&
+      String(value?.amount ?? value) === requirements(q).amount
+    );
+  });
+  check(events.length === 1, 409, "TRANSFER_MISMATCH");
 }
