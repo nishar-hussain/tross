@@ -155,3 +155,34 @@ export async function draft(owner: string, body: any, replace?: string) {
     maximum: cap(provider, meta.remaining),
   };
 }
+export async function evidence(owner: string, id: string, model?: string) {
+  const row = await db.one(
+    `select r.status,r.reason,r.model,e.details,e.observed,e.expires,c.provider,c.permission,c.status credential,c.quota,
+ (c.provider='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.expires>now() and a.decision='APPROVED' and a.policy_version=pr.policy_version)) authorized
+ from credentials c join providers pr on pr.id=c.provider and pr.enabled join verification_runs r on r.credential=c.id and r.revision=c.revision left join verification_evidence e on e.run=r.id where c.id=$1 and c.owner=$2 and ($3::text is null or r.model=$3) order by r.created desc limit 1`,
+    uuid.parse(id),
+    owner,
+    model,
+  );
+  check(row, 404, "VERIFY_FIRST");
+  const valid =
+    row.status === "VERIFIED" &&
+    row.expires > new Date() &&
+    row.credential === "VERIFIED" &&
+    BigInt(row.quota) > 0n;
+  const x402 = valid && row.permission === "APPROVED" && row.authorized;
+  return {
+    ...row,
+    eligibility: {
+      x402,
+      bulk: x402 && row.provider === sandbox,
+      reasons: [
+        ...(!valid ? [row.reason || "VERIFICATION_STALE"] : []),
+        ...(!x402 && valid ? ["PERMISSION_REQUIRED"] : []),
+        ...(row.provider !== sandbox
+          ? ["BALANCE_UNKNOWN", "BULK_CAPACITY_UNVERIFIED"]
+          : []),
+      ],
+    },
+  };
+}
