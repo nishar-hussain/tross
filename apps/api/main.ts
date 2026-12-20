@@ -304,66 +304,117 @@ async function handle(req: Request, res: Response) {
         return c;
       });
     if (get && id === "pools")
-      return db.rows("select * from supply_pools where owner=$1", owner);
-    if (post && id === "pools")
-      return db.one(
-        "insert into supply_pools(owner,credential,capacity,available,expires,approved,daily_cap) select owner,id,$3,$3,$4,$5,$6 from credentials where id=$1 and owner=$2 and quota>=$3 and status='VERIFIED' returning *",
-        b.credentialId,
-        owner,
-        atomic.parse(b.capacity),
-        expiry.parse(b.expiresAt),
-        demo,
-        atomic.parse(b.dailyCapRefAtomic || b.capacity),
-      );
-    if (get && id === "offers")
       return db.rows(
-        "select o.*,p.available,p.held,p.reserved,p.consumed,p.approved from offers o join supply_pools p on o.pool=p.id where o.owner=$1",
+        "select p.*,c.provider,c.permission,c.reason from supply_pools p join credentials c on c.id=p.credential where p.owner=$1",
         owner,
       );
-    if (post && id === "offers") {
-      check(
-        b.allowPayPerUse === true || b.allowBulk === true,
-        422,
-        "MODE_REQUIRED",
-      );
-      const model = z.string().trim().min(1).max(120).regex(/^[-a-zA-Z0-9._/]+$/).parse(b.providerModelId);
-      const inputRate = atomic.parse(b.inputRate);
-      const outputRate = atomic.parse(b.outputRate);
-      await transaction(async (d) => {
-        check(await d.one("select 1 from supply_pools where id=$1 and owner=$2", b.poolId, owner), 404, "POOL_NOT_FOUND");
-        const provider = await d.one("select c.provider from supply_pools p join credentials c on c.id=p.credential where p.id=$1 and p.owner=$2", b.poolId, owner);
-        await d.rows("insert into models(id) values($1) on conflict do nothing", model);
-        await d.rows("insert into provider_models(provider,model) values($1,$2) on conflict do nothing", provider.provider, model);
-        const latest = await d.one("select version,input_rate,output_rate from model_prices where model=$1 order by version desc limit 1", model);
-        if (!latest) await d.rows("insert into model_prices(model,version,input_rate,output_rate) values($1,1,$2,$3)", model, inputRate, outputRate);
-        else if (String(latest.input_rate) !== inputRate || String(latest.output_rate) !== outputRate) {
-          const version = await d.one("select coalesce(max(version),0)+1 version from model_prices where model=$1", model);
-          await d.rows("insert into model_prices(model,version,input_rate,output_rate) values($1,$2,$3,$4)", model, version.version, inputRate, outputRate);
-        }
-      });
-      return db.one(
-        `insert into offers(owner,pool,model,label,bps,live,bulk,minimum,cap,expires)
- select owner,id,$3,$4,$5,$6,$7,$8,$9,$10 from supply_pools where owner=$1 and id=$2 and expires>=$10 returning *`,
+    if (post && id === "pools") {
+      const v = z
+        .strictObject({
+          credentialId: uuid,
+          capacity: atomic,
+          expiresAt: expiry,
+          dailyCapRefAtomic: atomic.optional(),
+        })
+        .parse(b);
+      const pool = await db.one(
+        "insert into supply_pools(owner,credential,capacity,available,expires,approved,daily_cap) select owner,id,$3,$3,$4,true,$5 from credentials where id=$1 and owner=$2 and quota>=$3 and revision>0 and checked_at>now()-interval '15 minutes' and status='VERIFIED' returning *",
+        v.credentialId,
         owner,
-        b.poolId,
-        model,
-        z.string().trim().min(1).max(40).parse(b.label),
-        z.int().min(500).max(10000).parse(b.multiplierBps),
-        !!b.allowPayPerUse,
-        !!b.allowBulk,
-        atomic.parse(b.minBulkRefAtomic || "1"),
-        atomic.parse(b.dailyCapRefAtomic),
-        expiry.parse(b.expiresAt),
+        v.capacity,
+        v.expiresAt,
+        v.dailyCapRefAtomic || v.capacity,
       );
+      check(pool, 422, "VERIFIED_CAP_EXCEEDED");
+      return pool;
     }
-    if (patch && id === "offers")
-      return db.one(
-        "update offers set bps=coalesce($3,bps),status=coalesce($4,status),version=version+1 where id=$1 and owner=$2 returning *",
-        sub,
+    if (get && id === "offers") {
+      const listed = new Set((await book()).map((o) => o.id));
+      const rows = await db.rows(
+        "select o.*,p.available,p.held,p.reserved,p.consumed,p.approved,c.reason credential_reason from offers o join supply_pools p on o.pool=p.id join credentials c on c.id=p.credential where o.owner=$1",
         owner,
-        b.multiplierBps,
-        z.enum(["ACTIVE", "PAUSED", "ARCHIVED"]).optional().parse(b.status),
       );
+      return rows.map((o) => ({ ...o, listed: listed.has(o.id) }));
+    }
+    if (post && id === "offers" && !sub) {
+      const v = z
+        .strictObject({
+          poolId: uuid,
+          providerModelId: z.string(),
+          label: z.string().trim().min(1).max(40),
+          multiplierBps: z.int().min(500).max(10000),
+          allowPayPerUse: z.boolean(),
+          allowBulk: z.boolean(),
+          minBulkRefAtomic: atomic.default("1"),
+          dailyCapRefAtomic: atomic,
+          expiresAt: expiry,
+        })
+        .parse(b);
+      check(v.allowBulk || v.allowPayPerUse, 422, "MODE_REQUIRED");
+      return transaction(async (d) => {
+        const c = await d.one(
+          "select c.*,p.available,p.held,p.reserved from supply_pools p join credentials c on c.id=p.credential where p.id=$1 and p.owner=$2 and p.expires>=$3 and p.approved for update",
+          v.poolId,
+          owner,
+          v.expiresAt,
+        );
+        check(c && enabled(c.provider), 422, "POOL_UNAVAILABLE");
+        check(
+          !v.allowBulk || c.provider === sandbox,
+          422,
+          "BULK_CAPACITY_UNVERIFIED",
+        );
+        check(
+          BigInt(c.available) + BigInt(c.held) + BigInt(c.reserved) <=
+            BigInt(c.quota),
+          422,
+          "VERIFIED_CAP_EXCEEDED",
+        );
+        await d.rows(
+          "insert into models(id) values($1) on conflict do nothing",
+          v.providerModelId,
+        );
+        await d.rows(
+          "insert into provider_models values($1,$2) on conflict do nothing",
+          c.provider,
+          v.providerModelId,
+        );
+        const o = await d.one(
+          "insert into offers(owner,pool,model,label,bps,live,bulk,minimum,cap,expires,revision) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *",
+          owner,
+          v.poolId,
+          v.providerModelId,
+          v.label,
+          v.multiplierBps,
+          v.allowPayPerUse,
+          v.allowBulk,
+          v.minBulkRefAtomic,
+          v.dailyCapRefAtomic,
+          v.expiresAt,
+          c.revision,
+        );
+        check((await book(d, o.id)).length, 422, "VERIFICATION_STALE");
+        return o;
+      });
+    }
+    if (patch && id === "offers") {
+      z.strictObject({
+        multiplierBps: z.int().min(500).max(10000).optional(),
+        status: z.enum(["ACTIVE", "PAUSED", "ARCHIVED"]).optional(),
+      }).parse(b);
+      return transaction(async (d) => {
+        const updated = await d.one(
+          "update offers set bps=coalesce($3,bps),status=coalesce($4,status),version=version+1 where id=$1 and owner=$2 and status<>'ARCHIVED' returning *",
+          sub,
+          owner,
+          b.multiplierBps,
+          b.status,
+        );
+        if (updated?.status === "ACTIVE")
+          check((await book(d, sub)).length, 422, "VERIFICATION_STALE");
+        return updated;
+      });
+    }
     if (post && id === "offers" && parts[4] === "close")
       return db.rows(
         "update offers set status='ARCHIVED' where id=$1 and owner=$2 returning id",
