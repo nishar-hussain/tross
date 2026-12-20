@@ -359,7 +359,7 @@ export async function gateway(req: Request, res: Response) {
     choices: [
       {
         index: 0,
-        finish_reason: "stop",
+        finish_reason: usage.finish,
         message: { role: "assistant", content: text },
       },
     ],
@@ -394,7 +394,15 @@ export async function gateway(req: Request, res: Response) {
       r.id,
       seal(JSON.stringify(response), r.id),
     );
-    await d.rows("update api_requests set state='SUCCEEDED' where id=$1", r.id);
+    check(
+      await d.one(
+        "update api_requests set state='SUCCEEDED',delivered_at=now(),response_digest=$2 where id=$1 and state='EXECUTING' returning id",
+        r.id,
+        hash(JSON.stringify(response)),
+      ),
+      409,
+      "CLAIM_EXPIRED",
+    );
     await d.rows(
       "update request_attempts set state='SUCCEEDED' where request=$1 and attempt=$2",
       r.id,
