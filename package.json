@@ -13,6 +13,7 @@
     "db:migrate": "tsx packages/database/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "demo": "tsx scripts/demo.ts",
+    "stellar:deploy:registry": "cargo build --locked --manifest-path contracts/listing_registry/Cargo.toml --target wasm32v1-none --release && tsx scripts/deploy-registry.ts",
     "stellar:deploy:testnet": "tsx scripts/deploy.ts",
     "agent": "tsx scripts/agent.ts",
     "test:e2e": "tsx scripts/browser.ts",
