@@ -96,6 +96,7 @@ async function run(j: any) {
     );
   });
 }
+import { reconcileListing } from "../api/listings.ts";
 import { refresh } from "../api/verification.ts";
 let nextTreasury = 0;
 async function sweep() {
@@ -247,6 +248,13 @@ console.log("Tross worker ready");
 async function maintenance() {
   try {
     await refresh();
+    for (const offer of await db.rows(
+      "select * from offers where status='SUBMITTED' order by sign_until limit 10",
+    )) {
+      await reconcileListing(offer).catch(() =>
+        console.warn("Listing pending", offer.id),
+      );
+    }
   } catch {
     console.warn("Verification refresh failed");
   } finally {
