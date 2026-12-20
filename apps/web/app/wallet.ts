@@ -24,14 +24,18 @@ async function checkNetwork() {
     throw Error("Switch Freighter to Stellar Testnet and reconnect.");
 }
 
+let selectedAddress = "";
 export async function chooseWallet() {
   const { address } = await kit.authModal();
   if (!address) throw Error("No Stellar account selected.");
   await checkNetwork();
+  selectedAddress = address;
   return address;
 }
 
 export async function signTransaction(xdr: string, address: string) {
+  if (selectedAddress !== address && (await chooseWallet()) !== address)
+    throw Error("Select the wallet that signed in to Tross.");
   await checkNetwork();
   const signed = await kit.signTransaction(xdr, {
     address,
@@ -56,5 +60,6 @@ export async function signAuthEntry(xdr: string, address: string) {
 }
 
 export async function disconnect() {
+  selectedAddress = "";
   await kit.disconnect();
 }
