@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { actor, base, list } from "./fixtures.ts";
 import { db, pool, demo } from "../packages/database/index.ts";
@@ -51,36 +52,40 @@ assert.equal(
 const first = crypto.randomUUID(),
   q = await request(first);
 assert.equal(q.status, 402);
-const exhaust = (pool: string) =>
-  db.rows(
-    "update credentials set quota=0 where id=(select credential from supply_pools where id=$1)",
-    pool,
-  );
-await exhaust(tests[0].offer.pool);
-const result = await request(first, q.data.quoteId);
-assert.equal(result.status, 200);
-assert.equal(result.data.exchange.attempts, 2);
-assert.equal(result.data.exchange.offerId, tests[1].offer.id);
-const second = crypto.randomUUID(),
-  failed = await request(second, undefined, undefined, true);
-await exhaust(tests[1].offer.pool);
+const file = ".local/controlled.json";
+const original = readFileSync(file, "utf8");
+try {
+  const config = JSON.parse(original);
+  for (const a of config.accounts.slice(-2)) a.failure = 402;
+  writeFileSync(file, JSON.stringify(config));
+  const result = await request(first, q.data.quoteId);
+  assert.equal(result.status, 503);
+  assert.equal(result.data.error.code, "PROVIDER_UNAVAILABLE");
+} finally {
+  writeFileSync(file, original);
+}
+await wait(2100);
 assert.equal(
-  (await request(second, failed.data.quoteId, undefined, true)).status,
-  503,
+  (await db.one("select amount from refunds where quote=$1", q.data.quoteId))
+    .amount,
+  q.data.amount,
 );
-await wait(2000);
 assert.equal(
   (
     await db.one(
-      "select amount from refunds where quote=$1",
-      failed.data.quoteId,
+      "select count(*) n from request_attempts a join api_requests r on r.id=a.request where r.quote=$1",
+      q.data.quoteId,
     )
-  ).amount,
-  failed.data.amount,
+  ).n,
+  "1",
+);
+assert.equal(
+  await db.one("select id from payouts where quote=$1", q.data.quoteId),
+  undefined,
 );
 const pending = await buyer("/bulk/quotes", {
-  offerId: (await buyer("/market/offers")).offers.find(
-    (o: any) => o.label === "Atlas",
+  offerId: (await buyer("/market/offers")).offers.find((o: any) =>
+    tests.some((t) => t.offer.id === o.id),
   ).id,
   quantityRefAtomic: "100000",
 });
@@ -105,5 +110,5 @@ for (const t of tests)
   );
 await pool.end();
 console.log(
-  "Payer scope, equal-cost fallback, full refund and unknown payment hold passed",
+  "Payer scope, no paid fallback, full refund and unknown payment hold passed",
 );
