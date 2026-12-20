@@ -12,7 +12,9 @@ import {
   open,
 } from "../../packages/providers/index.ts";
 import { challenge, verify, settle } from "../../packages/stellar/index.ts";
-import { reserve, holdAllocation, commit } from "./market.ts";
+import { reserve, holdAllocation, commit, recheck } from "./market.ts";
+import { unhealthy } from "./verification.ts";
+import { Upstream } from "../../packages/providers/adapter.ts";
 import { journal, enqueue } from "./accounting.ts";
 export async function gateway(req: Request, res: Response) {
   const body = chat.parse(req.body),
@@ -174,6 +176,12 @@ export async function gateway(req: Request, res: Response) {
         cacheExpired: true,
       },
     );
+  if (
+    ["VERIFYING", "SETTLEMENT_UNKNOWN", "PAID", "EXECUTING"].includes(r.state)
+  )
+    return res
+      .status(202)
+      .json({ requestId: r.id, state: r.state, payment: r.payment });
   if (mode === "x402") {
     check(
       (r.state !== "EXPIRED" && q.expires > new Date()) ||
@@ -204,45 +212,100 @@ export async function gateway(req: Request, res: Response) {
       });
     }
     check(req.get("X-Quote-ID") === q.id);
-    const verified = await verify(q, proof);
     await transaction(async (d) => {
+      await recheck(d, q);
       check(
         await d.one(
-          "update quotes set state='PAYMENT_PENDING' where id=$1 and state='HELD' and expires>now() returning id",
-          q.id,
+          "update api_requests set state='VERIFYING',claimed_at=now() where id=$1 and state='QUOTED' returning id",
+          r.id,
         ),
         409,
-        "QUOTE_UNAVAILABLE",
-      );
-      await d.rows(
-        "insert into payments(id,proof,state) values($1,$2,'SUBMITTED')",
-        q.id,
-        verified.digest,
+        "IN_FLIGHT",
       );
     });
-    const result = await settle(q, verified.payload);
-    await transaction(async (d) => {
-      await d.rows("update payments set state='CONFIRMED' where id=$1", q.id);
-      await d.rows(
-        "update quotes set state='COMMITTED',tx=$2 where id=$1",
+    try {
+      const verified = await verify(q, proof);
+      await transaction(async (d) => {
+        check(
+          await d.one(
+            "update quotes set state='PAYMENT_PENDING' where id=$1 and state='HELD' and expires>now() returning id",
+            q.id,
+          ),
+          409,
+          "QUOTE_UNAVAILABLE",
+        );
+        await recheck(d, q);
+        check(
+          await d.one(
+            "select 1 from api_requests where id=$1 and state='VERIFYING' for update",
+            r.id,
+          ),
+          409,
+          "CLAIM_EXPIRED",
+        );
+        await d.rows(
+          "insert into payments(id,proof,state,authorization_id) values($1,$2,'SUBMITTED',$3)",
+          q.id,
+          verified.digest,
+          verified.authorization,
+        );
+      });
+      const result = await settle(q, verified.payload);
+      await transaction(async (d) => {
+        await d.rows(
+          "update payments set state='CONFIRMED',confirmed_at=now() where id=$1",
+          q.id,
+        );
+        check(
+          await d.one(
+            "update quotes set state='COMMITTED',tx=$2 where id=$1 and state='PAYMENT_PENDING' returning id",
+            q.id,
+            result?.transaction,
+          ),
+          409,
+          "PAYMENT_PENDING",
+        );
+        await d.rows(
+          "update api_requests set state='PAID',payment='PAID' where id=$1",
+          r.id,
+        );
+        await journal(
+          d,
+          "PAY:" + q.id,
+          "treasury",
+          "unearned:" + q.id,
+          q.amount,
+        );
+      });
+      if (result) {
+        res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(result));
+        q.tx = result.transaction;
+      }
+    } catch (e: any) {
+      const pending = await db.one(
+        "update api_requests set state='SETTLEMENT_UNKNOWN',payment='PAYMENT_PENDING' where id=$1 and state='VERIFYING' and exists(select 1 from payments where id=$2) returning id",
+        r.id,
         q.id,
-        result?.transaction,
       );
-      await d.rows(
-        "update api_requests set state='PAID',payment='PAID' where id=$1",
+      if (pending)
+        return res
+          .status(202)
+          .json({ requestId: r.id, state: "PAYMENT_PENDING" });
+      await db.rows(
+        "update api_requests set state='QUOTED' where id=$1 and state='VERIFYING'",
         r.id,
       );
-      await journal(d, "PAY:" + q.id, "treasury", "unearned:" + q.id, q.amount);
-    });
-    if (result) {
-      res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(result));
-      q.tx = result.transaction;
+      if (e instanceof Fault) throw e;
+      throw new Fault(
+        409,
+        e.code === "23505" ? "PAYMENT_REPLAY" : "PAYMENT_INVALID",
+      );
     }
   } else check(r.state === "ALLOCATION_HELD", 409, "IN_FLIGHT_OR_CLOSED");
   await transaction(async (d) => {
     check(
       await d.one(
-        "update api_requests set state='EXECUTING' where id=$1 and state in ('PAID','ALLOCATION_HELD') returning id",
+        "update api_requests set state='EXECUTING',claimed_at=now() where id=$1 and state in ('PAID','ALLOCATION_HELD') returning id",
         r.id,
       ),
       409,
