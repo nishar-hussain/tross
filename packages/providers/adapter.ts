@@ -136,3 +136,79 @@ async function call(
     throw new Upstream(body ? "EXECUTION_UNKNOWN" : "TRANSIENT", !!body);
   }
 }
+export type Descriptor = {
+  model: string;
+  input_rate: string;
+  output_rate: string;
+};
+export async function inspect(p: string, key: string) {
+  const info = await call(p, key, "/key");
+  if (p === sandbox)
+    return {
+      domain: fingerprint(info.domain),
+      remaining: String(info.remaining),
+      models: info.models as Descriptor[],
+      balance: String(info.remaining),
+    };
+  check(
+    info.data &&
+      info.data.limit_remaining != null &&
+      info.data.is_management_key === false &&
+      info.data.is_provisioning_key !== true &&
+      info.data.is_free_tier === false,
+    422,
+    "RESTRICTED_PAID_KEY_REQUIRED",
+  );
+  const allowance = decimal(String(info.data.limit_remaining), 7);
+  const effective = decimal(
+    String(
+      info.data.effective_budget?.remaining_usd ?? info.data.limit_remaining,
+    ),
+    7,
+  );
+  const remaining =
+    BigInt(allowance) < BigInt(effective) ? allowance : effective;
+  const models: Descriptor[] = [];
+  for (const m of (await call(p, key, "/models")).data) {
+    if (
+      !m.id?.includes("/") ||
+      m.id.includes(":") ||
+      m.id.startsWith("openrouter/") ||
+      !m.architecture?.output_modalities?.includes("text") ||
+      !m.architecture.input_modalities?.includes("text") ||
+      !m.pricing
+    )
+      continue;
+    if (
+      ["request", "internal_reasoning", "web_search"].some(
+        (k) => Number(m.pricing[k] || 0) > 0,
+      )
+    )
+      continue;
+    try {
+      models.push({
+        model: m.id,
+        input_rate: decimal(m.pricing.prompt, 13, true),
+        output_rate: decimal(m.pricing.completion, 13, true),
+      });
+    } catch {}
+  }
+  return {
+    domain: info.data.organization_id
+      ? fingerprint("org:" + info.data.organization_id)
+      : null,
+    remaining,
+    models,
+    balance: null,
+  };
+}
+export function paid(models: Descriptor[], model: string) {
+  const m = models.find((m) => m.model === model);
+  check(m, 422, "MODEL_NOT_AVAILABLE");
+  check(
+    BigInt(m.input_rate) > 0n && BigInt(m.output_rate) > 0n,
+    422,
+    "FREE_MODEL_INELIGIBLE",
+  );
+  return m;
+}
