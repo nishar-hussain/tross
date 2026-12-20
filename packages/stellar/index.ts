@@ -120,7 +120,7 @@ export function challenge(q: any) {
     x402Version: 2,
     resource: {
       url: env.WEB_ORIGIN + "/v1/chat/completions",
-      description: "Bounded sandbox chat",
+      description: "Fixed price chat",
       mimeType: "application/json",
     },
     accepts: [requirements(q)],
@@ -129,13 +129,14 @@ export function challenge(q: any) {
 export async function verify(q: any, proof: string) {
   if (demo) {
     check(proof === "local:" + q.id);
-    return { digest: hash(proof), payload: null };
+    return { digest: hash(proof), authorization: hash(proof), payload: null };
   }
   const payload = decodePaymentSignatureHeader(proof),
     r = requirements(q);
   check(
     payload.x402Version === 2 &&
       payload.accepted?.extra?.quoteId === q.id &&
+      payload.accepted.scheme === "exact" &&
       payload.accepted.network === network &&
       payload.accepted.asset === token &&
       payload.accepted.amount === r.amount &&
@@ -144,7 +145,26 @@ export async function verify(q: any, proof: string) {
   const verified = await facilitator!.verify(payload, r);
   check(verified.isValid && verified.payer === q.payer, 403, "INVALID_PROOF");
   const tx = new Transaction(String(payload.payload.transaction), pass);
-  return { digest: Buffer.from(tx.hash()).toString("hex"), payload };
+  const op = tx.operations[0];
+  check(
+    op.type === "invokeHostFunction" && op.auth?.length === 1,
+    403,
+    "INVALID_PROOF",
+  );
+  const auth = op.auth[0].credentials;
+  const address =
+    "address" in auth
+      ? auth.address
+      : "addressV2" in auth
+        ? auth.addressV2
+        : null;
+  check(address, 403, "INVALID_PROOF");
+  const authorization = hash(q.payer + ":" + address.nonce.toString());
+  return {
+    authorization,
+    digest: Buffer.from(tx.hash()).toString("hex"),
+    payload,
+  };
 }
 export async function confirm(tx: string) {
   for (let n = 0; n < 20; n++) {
