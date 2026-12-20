@@ -2,7 +2,7 @@ import { StrKey } from "@stellar/stellar-sdk";
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { encodePaymentResponseHeader } from "@x402/core/http";
-import { db, demo, transaction } from "../../packages/database/index.ts";
+import { db, demo, transaction, env } from "../../packages/database/index.ts";
 import { check, chat, Fault, uuid } from "../../packages/shared/core.ts";
 import {
   estimate,
@@ -129,6 +129,28 @@ export async function gateway(req: Request, res: Response) {
         [policy, scopes],
         payer,
       );
+    if (mode === "x402") {
+      const sum = await d.one(
+        "select coalesce(sum(q.amount+q.fee),0) total,coalesce(sum(q.amount+q.fee) filter(where r.key=$2),0) scoped from api_requests r join quotes q on q.id=r.quote where r.buyer=$1 and q.mode='x402' and (q.state in ('HELD','PAYMENT_PENDING') or (q.state='COMMITTED' and r.created>now()-interval '24 hours'))",
+        k.owner,
+        k.id,
+      );
+      const amount = BigInt(q.amount) + BigInt(q.fee);
+      check(
+        amount <= BigInt(env.MAX_REQUEST_ATOMIC || "1000000") &&
+          BigInt(sum.total) + amount <=
+            BigInt(env.BUYER_DAY_ATOMIC || "100000000") &&
+          BigInt(sum.scoped) + amount <=
+            BigInt(scopes.budgetAtomic || env.KEY_DAY_ATOMIC || "10000000"),
+        429,
+        "BUDGET_EXCEEDED",
+      );
+      await d.rows(
+        "update quotes set snapshot=snapshot||$2::jsonb where id=$1",
+        q.id,
+        { requestDigest: digest, profileVersion: saved?.version || null },
+      );
+    }
     const r = await d.one(
       "insert into api_requests values($1,$2,$3,$4,$5,$6,$7,$8) returning *",
       id,
