@@ -23,6 +23,7 @@ import {
 } from "../../packages/shared/core.ts";
 import {
   treasury,
+  token,
   ready,
   prepare,
   match,
@@ -34,7 +35,15 @@ import { activate, reconcile, close } from "./accounting.ts";
 import { session, sessionHash, login, auth, validateOrigin } from "./auth.ts";
 import { draft, verifyModel, evidence } from "./verification.ts";
 import { enabled, sandbox } from "../../packages/providers/adapter.ts";
-import { commit, book, reserve, publicOffer, recheck } from "./market.ts";
+import { registry, publication } from "./listings.ts";
+import {
+  fixtureMode,
+  commit,
+  book,
+  reserve,
+  publicOffer,
+  recheck,
+} from "./market.ts";
 import { gateway } from "./gateway.ts";
 const rates = new Map<string, number>();
 const scopes = z.strictObject({
@@ -87,6 +96,8 @@ async function handle(req: Request, res: Response) {
       };
     return {
       simulation: demo,
+      listingRegistry: fixtureMode ? null : registry.contractId(),
+      settlementAsset: token,
       treasury,
       registry: (
         await db.rows(
@@ -336,6 +347,17 @@ async function handle(req: Request, res: Response) {
       );
       return rows.map((o) => ({ ...o, listed: listed.has(o.id) }));
     }
+    if (
+      post &&
+      id === "offers" &&
+      sub &&
+      ["prepare", "submit"].includes(parts[4])
+    ) {
+      const input = z
+        .strictObject({ xdr: z.string().max(32768).optional() })
+        .parse(b);
+      return publication(owner, u.wallet, uuid.parse(sub), parts[4], input.xdr);
+    }
     if (post && id === "offers" && !sub) {
       const v = z
         .strictObject({
@@ -393,18 +415,28 @@ async function handle(req: Request, res: Response) {
           v.expiresAt,
           c.revision,
         );
-        check((await book(d, o.id)).length, 422, "VERIFICATION_STALE");
+        check((await book(d, o.id, true)).length, 422, "VERIFICATION_STALE");
+        if (!fixtureMode)
+          return d.one(
+            "update offers set status='DRAFT' where id=$1 returning *",
+            o.id,
+          );
         return o;
       });
     }
     if (patch && id === "offers") {
+      check(
+        fixtureMode || b.multiplierBps === undefined,
+        409,
+        "NEW_SIGNATURE_REQUIRED",
+      );
       z.strictObject({
         multiplierBps: z.int().min(500).max(10000).optional(),
         status: z.enum(["ACTIVE", "PAUSED", "ARCHIVED"]).optional(),
       }).parse(b);
       return transaction(async (d) => {
         const updated = await d.one(
-          "update offers set bps=coalesce($3,bps),status=coalesce($4,status),version=version+1 where id=$1 and owner=$2 and status<>'ARCHIVED' returning *",
+          "update offers set bps=coalesce($3,bps),status=coalesce($4,status),version=version+1 where id=$1 and owner=$2 and status in ('ACTIVE','PAUSED') returning *",
           sub,
           owner,
           b.multiplierBps,
@@ -417,7 +449,7 @@ async function handle(req: Request, res: Response) {
     }
     if (post && id === "offers" && parts[4] === "close")
       return db.rows(
-        "update offers set status='ARCHIVED' where id=$1 and owner=$2 returning id",
+        "update offers set status='ARCHIVED' where id=$1 and owner=$2 and status<>'SUBMITTED' returning id",
         sub,
         owner,
       );

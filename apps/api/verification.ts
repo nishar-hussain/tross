@@ -98,7 +98,7 @@ export async function draft(owner: string, body: any, replace?: string) {
       );
       if (pool)
         await d.rows(
-          "update offers set revision=$2,status='PAUSED',version=version+1 where pool=$1 and status<>'ARCHIVED'",
+          "update offers set revision=$2,status=case when status in ('DRAFT','SUBMITTED') then status else 'PAUSED' end,version=version+1 where pool=$1 and status<>'ARCHIVED'",
           pool.id,
           revision,
         );
