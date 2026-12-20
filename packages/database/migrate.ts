@@ -3,6 +3,13 @@ import { pool, demo, env, guard } from "./index.ts";
 await pool.query(
   "begin;" +
     readFileSync(new URL("./schema.sql", import.meta.url), "utf8") +
+    readFileSync(
+      new URL(
+        "./migrations/20261220_verification/migration.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ) +
     ";commit",
 );
 await pool.query(
