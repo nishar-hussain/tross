@@ -9,7 +9,7 @@ if (!existsSync(".env"))
     `PGPASSWORD=${pw}
 DATABASE_URL=postgres://postgres:${pw}@127.0.0.1:55439/orbit
 VAULT_KEY=${secret()}
-LOCAL_DEMO=false
+LOCAL_DEMO=true
 WEB_ORIGIN=http://localhost:3000
 `,
     { flag: "wx", mode: 0o600 },
