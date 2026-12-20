@@ -37,8 +37,8 @@ export default function Landing() {
             on demand<span>.</span>
           </h1>
           <p>
-            Compare API prices, route requests through one gateway, or sell your
-            unused capacity.
+            Compare verified API offers, pay per request in Testnet USDC, or
+            reserve dedicated capacity.
           </p>
           <div className="actions">
             <a className="primary" href="/swap">
@@ -107,8 +107,8 @@ export default function Landing() {
           </div>
           <pre>
             <em>await</em> client.chat({"{"}
-            {"\n  "}model: <b>"your-listed-model"</b>,{"\n  "}messages: [{"{"} role:{" "}
-            <b>"user"</b>,{"\n    "}content: <b>"Hello Tross"</b> {"}"}],
+            {"\n  "}model: <b>"your-listed-model"</b>,{"\n  "}messages: [{"{"}{" "}
+            role: <b>"user"</b>,{"\n    "}content: <b>"Hello Tross"</b> {"}"}],
             {"\n  "}max_tokens: <em>128</em>
             {"\n"}
             {"}"}, allocationId)
@@ -117,7 +117,10 @@ export default function Landing() {
       </section>
       <footer className="wrap">
         <Brand />
-        <p>Seller-listed capacity · Stellar Testnet assets have no monetary value.</p>
+        <p>
+          Seller-listed capacity · Stellar Testnet assets have no monetary
+          value.
+        </p>
         <a href="/swap">Open exchange ↗</a>
       </footer>
     </main>
