@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output   = "./generated"
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -52,6 +53,9 @@ model api_requests {
   state            String?
   payment          String?
   created          DateTime?          @default(now()) @db.Timestamptz(6)
+  claimed_at       DateTime?          @db.Timestamptz(6)
+  delivered_at     DateTime?          @db.Timestamptz(6)
+  response_digest  String?
   users            users?             @relation(fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
   api_keys         api_keys?          @relation(fields: [key], references: [id], onDelete: NoAction, onUpdate: NoAction)
   quotes           quotes?            @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -62,6 +66,7 @@ model api_requests {
   @@unique([key, idem])
   @@index([buyer, created(sort: Desc)], map: "request_history")
   @@index([quote], map: "requests_quote")
+  @@index([buyer, created], map: "buyer_budget")
 }
 
 model audit_events {
@@ -108,14 +113,26 @@ model controls {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model credentials {
-  id           String        @id @db.Uuid
-  owner        String?       @db.Uuid
-  secret       String?
-  identity     String?       @unique
-  status       String?       @default("VERIFIED")
-  quota        Decimal?      @db.Decimal(38, 0)
-  users        users?        @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  supply_pools supply_pools?
+  id                    String                  @id @db.Uuid
+  owner                 String?                 @db.Uuid
+  secret                String?
+  identity              String?                 @unique
+  status                String?                 @default("PENDING")
+  quota                 Decimal?                @db.Decimal(38, 0)
+  provider              String?
+  revision              Int?                    @default(0)
+  permission            String?                 @default("PENDING_REVIEW")
+  domain_ref            String?
+  checked_at            DateTime?               @db.Timestamptz(6)
+  next_check            DateTime?               @db.Timestamptz(6)
+  reason                String?
+  authorization_reviews authorization_reviews[]
+  users                 users?                  @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  providers             providers?              @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supply_pools          supply_pools?
+  verification_runs     verification_runs[]
+
+  @@unique([provider, domain_ref], map: "domain_once", where: raw("(status <> 'REVOKED'::text)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -212,6 +229,8 @@ model offers {
   status            String?             @default("ACTIVE")
   created           DateTime?           @default(now()) @db.Timestamptz(6)
   version           Int?                @default(1)
+  revision          Int?
+  reason            String?
   inventory_holds   inventory_holds[]
   offer_daily_usage offer_daily_usage[]
   offer_health      offer_health?
@@ -221,6 +240,7 @@ model offers {
   quotes            quotes[]
   request_attempts  request_attempts[]
 
+  @@unique([pool, model], map: "one_listing", where: raw("((revision IS NOT NULL) AND (status <> 'ARCHIVED'::text))"))
   @@index([model, status, bps], map: "market")
 }
 
@@ -246,11 +266,14 @@ model payment_wallets {
 }
 
 model payments {
-  id     String  @id @db.Uuid
-  proof  String? @unique
-  tx     String? @unique
-  state  String?
-  quotes quotes  @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id               String    @id @db.Uuid
+  proof            String?   @unique
+  tx               String?   @unique(map: "one_transfer", where: raw("(tx IS NOT NULL)"))
+  state            String?
+  authorization_id String?   @unique
+  verified_at      DateTime? @default(now()) @db.Timestamptz(6)
+  confirmed_at     DateTime? @db.Timestamptz(6)
+  quotes           quotes    @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 model payouts {
@@ -286,6 +309,9 @@ model provider_models {
 model providers {
   id              String            @id
   enabled         Boolean?          @default(true)
+  policy_version  Int?              @default(1)
+  registry_config Json?
+  credentials     credentials[]
   provider_models provider_models[]
 }
 
@@ -406,19 +432,57 @@ model usage_records {
 }
 
 model users {
-  id                          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  wallet                      String            @unique
-  seller                      Boolean?          @default(false)
+  id                          String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet                      String                  @unique
+  seller                      Boolean?                @default(false)
   payout                      String?
   allocations                 allocations[]
   api_keys                    api_keys[]
   api_requests                api_requests[]
+  authorization_reviews       authorization_reviews[]
   credentials                 credentials[]
   offers                      offers[]
   payment_wallets             payment_wallets[]
-  quotes_quotes_buyerTousers  quotes[]          @relation("quotes_buyerTousers")
-  quotes_quotes_sellerTousers quotes[]          @relation("quotes_sellerTousers")
+  quotes_quotes_buyerTousers  quotes[]                @relation("quotes_buyerTousers")
+  quotes_quotes_sellerTousers quotes[]                @relation("quotes_sellerTousers")
   route_profiles              route_profiles[]
   sessions                    sessions[]
   supply_pools                supply_pools[]
+}
+
+model authorization_reviews {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  credential     String?      @db.Uuid
+  reviewer       String?      @db.Uuid
+  decision       String?
+  evidence_ref   String?
+  policy_version Int?
+  created        DateTime?    @default(now()) @db.Timestamptz(6)
+  expires        DateTime?    @db.Timestamptz(6)
+  credentials    credentials? @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users          users?       @relation(fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model verification_evidence {
+  run               String            @id @db.Uuid
+  source            String?
+  details           Json?
+  observed          DateTime?         @default(now()) @db.Timestamptz(6)
+  expires           DateTime?         @db.Timestamptz(6)
+  verification_runs verification_runs @relation(fields: [run], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model verification_runs {
+  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  credential            String?                @db.Uuid
+  revision              Int?
+  model                 String?
+  status                String?
+  created               DateTime?              @default(now()) @db.Timestamptz(6)
+  finished              DateTime?              @db.Timestamptz(6)
+  reason                String?
+  verification_evidence verification_evidence?
+  credentials           credentials?           @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([credential, model, created(sort: Desc)], map: "verification_recent")
 }
