@@ -128,11 +128,11 @@ async function sweep() {
     } else await expire(q);
   }
   for (const a of await db.rows(
-    "select a.id from allocations a join quotes q on a.id=q.id join supply_pools p on p.id=q.pool join credentials c on c.id=p.credential where a.state='ACTIVE' and a.inflight=0 and c.status='REVOKED'",
+    "select a.id from allocations a join quotes q on a.id=q.id join supply_pools p on p.id=q.pool join credentials c on c.id=p.credential where a.state='ACTIVE' and a.inflight=0 and c.status in ('REVOKED','INVALID')",
   ))
     await close(a.id, true);
   for (const r of await db.rows(
-    "select r.id,r.state from api_requests r where state in ('EXECUTING','PAID','ALLOCATION_HELD') and created<now()-interval '10 minutes'",
+    "select r.id,r.state from api_requests r where state in ('EXECUTING','PAID','ALLOCATION_HELD') and coalesce(claimed_at,created)<now()-interval '10 minutes'",
   )) {
     await transaction(async (d) => {
       const stuck = await d.one(
@@ -143,9 +143,13 @@ async function sweep() {
       if (!stuck) return;
       const q = await d.one("select * from quotes where id=$1", stuck.quote);
       if (r.state !== "EXECUTING") await commit(d, q, r.id, "0");
-      if (q.mode === "x402")
+      if (q.mode === "x402") {
+        await d.rows(
+          "update api_requests set payment='REFUND_PENDING' where id=$1",
+          r.id,
+        );
         await enqueue(d, q, "REFUND", { amount: q.amount });
-      else if (r.state === "EXECUTING")
+      } else if (r.state === "EXECUTING")
         await d.rows("update allocations set state='FROZEN' where id=$1", q.id);
     });
   }
