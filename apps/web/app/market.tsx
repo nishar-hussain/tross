@@ -58,7 +58,7 @@ export default function Market() {
         {error ? (
           <p>Market unavailable. Retrying shortly.</p>
         ) : !offers ? (
-          <p>Loading sandbox offers…</p>
+          <p>Loading verified offers…</p>
         ) : !models.length ? (
           <p>
             No seller offers are active. <a href="/sell">List capacity →</a>
@@ -68,14 +68,18 @@ export default function Market() {
             const rows = offers.filter(
               (o) =>
                 o.model === m &&
-                BigInt(o.available) > 0 &&
+                (o.available === null || BigInt(o.available) > 0) &&
                 (!o.blocked || Date.parse(o.blocked) < Date.now()),
             );
             const best = rows.length
               ? Math.min(...rows.map((o) => o.bps))
               : null;
             const total = Array.from(
-              new Map(rows.map((o) => [o.pool, BigInt(o.available)])).values(),
+              new Map(
+                rows
+                  .filter((o) => o.available !== null)
+                  .map((o) => [o.pool, BigInt(o.available)]),
+              ).values(),
             ).reduce((a, b) => a + b, 0n);
             return (
               <a
@@ -87,13 +91,15 @@ export default function Market() {
                   <span className="modelIcon">
                     {i % 2 ? <Box /> : <Boxes />}
                   </span>
-                  {m}
+                  {m} {rows[0]?.available === null ? "· Service" : "· Sandbox"}
                 </span>
                 <span>{rows.length}</span>
                 <span>
-                  {(Number(total) / 1e7).toLocaleString("en-US", {
-                    maximumFractionDigits: 7,
-                  })}
+                  {total === 0n
+                    ? "Unknown"
+                    : (Number(total) / 1e7).toLocaleString("en-US", {
+                        maximumFractionDigits: 7,
+                      })}
                 </span>
                 <span>{best ? best / 10000 + "×" : "—"}</span>
                 <span>
@@ -107,7 +113,7 @@ export default function Market() {
       </div>
       <p className="caption">
         Offers published by sellers · Rates are relative to each model’s
-        seller declared reference price. Models can share a supply pool.
+        provider reference price. Models can share a supply pool.
       </p>
     </section>
   );
