@@ -1820,6 +1820,20 @@ export default function Exchange({ page }: { page: string }) {
                         ? fmt(r.amount) + " USDC"
                         : fmt(r.actual) + " units"}{" "}
                       {tx(r.tx)}
+                      {r.jobs?.map((j: any) => (
+                        <span key={j.kind}>
+                          {" "}
+                          · {j.kind} {j.state}
+                        </span>
+                      ))}
+                      {[...(r.payouts || []), ...(r.refunds || [])].map(
+                        (f: any) => (
+                          <span key={f.id}>
+                            {" "}
+                            · {fmt(f.amount)} USDC {tx(f.tx)}
+                          </span>
+                        ),
+                      )}
                     </p>
                   </article>
                 ))}
