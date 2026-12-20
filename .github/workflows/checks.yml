@@ -15,11 +15,12 @@ jobs:
       - run: rustup target add wasm32v1-none && pnpm test:contract && pnpm build:contract
       - run: pnpm exec playwright install --with-deps chromium
       - run: |
+          pnpm exec tsx scripts/controlled.ts &
           pnpm api &
           pnpm worker &
           pnpm exec next start apps/web &
           curl --retry 15 --retry-connrefused -fsS http://127.0.0.1:4000/health/ready
-          pnpm db:seed
+          pnpm exec tsx scripts/verification.ts
           pnpm test:wallet
           pnpm demo
           pnpm test:security
