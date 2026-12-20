@@ -1,5 +1,5 @@
 import { connectTestWallet } from "./wallet-browser.ts";
-import { signedSession } from "./fixtures.ts";
+import { controlledKey, signedSession } from "./fixtures.ts";
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -13,7 +13,7 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1360, height: 860 },
   });
-  page.setDefaultTimeout(5500);
+  page.setDefaultTimeout(12000);
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   page.on("dialog", (d) => d.accept());
   page.on("pageerror", (e) => console.error(e.message));
@@ -43,6 +43,12 @@ try {
   await page.getByRole("link", { name: "Sell", exact: true }).click();
   await page.getByLabel("Public listing name").fill("Browser QA");
   await page.getByRole("checkbox").check();
+  await page.getByLabel("Dedicated provider key").fill(controlledKey());
+  await btn("Validate and save encrypted key").click();
+  await page.getByLabel("Model to verify").selectOption("demo-chat-v1");
+  await btn("Verify model").click();
+  await page.getByLabel(/Spending ceiling/).fill("8");
+  await page.getByText(/x402 eligible/).waitFor();
   await btn("Publish at 0.7×").click();
   await page.getByText(/Offer published/).waitFor();
   await login("Buyer");
@@ -53,6 +59,10 @@ try {
   await btn("Send request").click();
   await page.getByText(/units consumed/).waitFor();
   await btn("Buy capacity").click();
+  await page
+    .getByLabel(/Reference capacity/i)
+    .first()
+    .fill("1");
   await btn("Review purchase").click();
   await page.getByRole("button", { name: /Confirm purchase/ }).click();
   await page.getByText(/Allocation active/).waitFor();
