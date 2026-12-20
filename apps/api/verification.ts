@@ -323,3 +323,84 @@ async function pause(id: string, reason: string) {
       reason,
     );
 }
+export async function refresh() {
+  const due = await db.one(
+    `update offer_health set blocked=now()+interval '2 minutes' where offer=(select h.offer from offer_health h join offers o on o.id=h.offer join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential where o.status='ACTIVE' and o.expires>now() and o.reason in ('TRANSIENT','RATE_LIMITED') and h.blocked<=now() and c.status='VERIFIED' and c.provider='controlled-demo' and p.held+p.reserved=0 order by h.blocked limit 1 for update of h skip locked) returning offer`,
+  );
+  if (due) {
+    const row = await db.one(
+      "select o.owner,o.model,p.credential from offers o join supply_pools p on p.id=o.pool where o.id=$1",
+      due.offer,
+    );
+    try {
+      await verifyModel(
+        row.owner,
+        row.credential,
+        { model: row.model, consent: true },
+        true,
+      );
+    } catch (e) {
+      if (e instanceof Upstream) await unhealthy(due.offer, e);
+    }
+  }
+
+  const c = await db.one(
+    `update credentials set next_check=now()+make_interval(secs=>280+random()*40) where id=(select c.id from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.status='VERIFIED' and c.next_check<=now() and exists(select 1 from supply_pools p join offers o on o.pool=p.id where p.credential=c.id and o.status='ACTIVE' and o.expires>now()) order by next_check limit 1 for update of c skip locked) returning *`,
+  );
+  if (!c) return;
+  try {
+    const meta = await inspect(c.provider, reveal(c));
+    check(
+      meta.domain === c.domain_ref && BigInt(meta.remaining) > 0n,
+      422,
+      "QUOTA_EXHAUSTED",
+    );
+    await db.rows(
+      "update credentials set quota=least(quota,$2),checked_at=now() where id=$1",
+      c.id,
+      meta.remaining,
+    );
+    for (const r of await db.rows(
+      "select distinct on (model) r.*,e.details from verification_runs r join verification_evidence e on e.run=r.id where credential=$1 order by model,created desc",
+      c.id,
+    )) {
+      const m = meta.models.find((m) => m.model === r.model);
+      if (
+        !m ||
+        m.input_rate !== r.details.input_rate ||
+        m.output_rate !== r.details.output_rate
+      )
+        await db.rows(
+          "update verification_evidence set expires=now() where run=$1",
+          r.id,
+        );
+      else
+        await db.rows(
+          "update verification_evidence set expires=now()+make_interval(secs=>$2) where run=$1 and expires>now() and observed>now()-interval '1 day'",
+          r.id,
+          ttl,
+        );
+    }
+  } catch (e) {
+    await pause(c.id, e instanceof Fault ? e.message : "TRANSIENT");
+  }
+}
+export async function unhealthy(offer: string, error: unknown) {
+  const reason = error instanceof Fault ? error.message : "EXECUTION_UNKNOWN";
+  if (reason === "BUYER_INPUT") return;
+  const c = await db.one(
+    "select p.credential from offers o join supply_pools p on p.id=o.pool where o.id=$1",
+    offer,
+  );
+  await pause(c.credential, reason);
+  const h = await db.one(
+    `insert into offer_health(offer,history,failures,blocked,updated) values($1,'0',1,now()+make_interval(secs=>$2),now()) on conflict(offer) do update set history=right(offer_health.history||'0',100),failures=offer_health.failures+1,updated=now(),blocked=case when $3='TRANSIENT' then now()+make_interval(secs=>least(300,30*power(2,least(4,offer_health.failures-2)))+random()) else excluded.blocked end returning failures`,
+    offer,
+    error instanceof Upstream ? error.wait : 30,
+    reason,
+  );
+  if (reason === "TRANSIENT" && h.failures < 3)
+    await db.rows("update offer_health set blocked=null where offer=$1", offer);
+  if (reason !== "TRANSIENT" || h.failures >= 3)
+    await db.rows("update offers set reason=$2 where id=$1", offer, reason);
+}
