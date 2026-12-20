@@ -13,3 +13,5 @@ create table if not exists authorization_reviews(id uuid primary key default gen
 create table if not exists verification_runs(id uuid primary key default gen_random_uuid(),credential uuid references credentials,revision int,model text,status text,created timestamptz default now(),finished timestamptz,reason text);
 create index if not exists verification_recent on verification_runs(credential,model,created desc);
 create table if not exists verification_evidence(run uuid primary key references verification_runs,source text,details jsonb,observed timestamptz default now(),expires timestamptz);
+alter table offers add column if not exists revision int,add column if not exists reason text;
+create unique index if not exists one_listing on offers(pool,model) where revision is not null and status<>'ARCHIVED';
