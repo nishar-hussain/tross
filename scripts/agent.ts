@@ -1,6 +1,7 @@
 import { createExchangeClient } from "../packages/x402-client/index.ts";
 import { createEd25519Signer } from "@x402/stellar";
 const e = process.env;
+if (!e.EXCHANGE_MODEL) throw Error("Set EXCHANGE_MODEL from /v1/models");
 if (!e.EXCHANGE_API_KEY)
   throw Error("Set EXCHANGE_API_KEY in the client process");
 const client = createExchangeClient({
@@ -17,7 +18,7 @@ const client = createExchangeClient({
 });
 const result = await client.chat(
   {
-    model: e.EXCHANGE_MODEL || "demo-chat-v1",
+    model: e.EXCHANGE_MODEL,
     messages: [{ role: "user", content: "Hello Tross" }],
     max_tokens: 128,
     stream: false,
