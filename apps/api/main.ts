@@ -540,6 +540,38 @@ async function handle(req: Request, res: Response) {
     );
   if (parts[1] === "admin") {
     check(u.admin);
+    if (post && id === "providers")
+      return db.rows(
+        "update providers set enabled=$2 where id=$1 returning id,enabled",
+        parts[3],
+        z.boolean().parse(b.enabled),
+      );
+    if (post && id === "verification" && parts[4] === "review") {
+      const v = z
+        .strictObject({
+          decision: z.enum(["APPROVED", "REJECTED"]),
+          evidence: z.string().regex(/^[A-Za-z0-9_-]{3,80}$/),
+          expires: expiry,
+        })
+        .parse(b);
+      return transaction(async (d) => {
+        const c = await d.one(
+          "update credentials set permission=$2 where id=$1 and owner<>$3 and provider='openrouter' and status='VERIFIED' returning id",
+          uuid.parse(parts[3]),
+          v.decision,
+          owner,
+        );
+        check(c);
+        return d.one(
+          "insert into authorization_reviews(credential,reviewer,decision,evidence_ref,policy_version,expires) select $1,$2,$3,$4,policy_version,$5 from providers where id='openrouter' returning id",
+          c.id,
+          owner,
+          v.decision,
+          v.evidence,
+          v.expires,
+        );
+      });
+    }
     if (post && id === "requests" && parts[4] === "resolve")
       return transaction(async (d) => {
         const record = await d.one(
@@ -596,9 +628,14 @@ async function handle(req: Request, res: Response) {
         "update supply_pools set approved=true where id=$1 and credential in(select id from credentials where status='VERIFIED') returning id",
         parts[3],
       );
+    if (post && id === "offers" && parts[4] === "restore")
+      return db.rows(
+        "update offers set reason=null where id=$1 and reason='ADMIN_SUSPENDED' returning id",
+        parts[3],
+      );
     if (post && id === "offers")
       return db.rows(
-        "update offers set status='PAUSED' where id=$1 returning id",
+        "update offers set status='PAUSED',reason='ADMIN_SUSPENDED' where id=$1 returning id",
         parts[3],
       );
     if (post && id === "allocations" && parts[4] === "close") {
