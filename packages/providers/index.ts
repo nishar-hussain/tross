@@ -46,36 +46,29 @@ export function open(s: string, id: string) {
 export function estimate(messages: any[]) {
   const n = Buffer.byteLength(JSON.stringify(messages));
   check(n <= 16384, 422, "PROMPT_TOO_LARGE");
-  return n;
+  return n + 64;
+}
+import { chatCall, fingerprint } from "./adapter.ts";
+export function reveal(c: any) {
+  const secret = open(
+    c.secret,
+    c.id + c.owner + c.provider + ":v" + c.revision,
+  );
+  check(fingerprint(secret) === c.identity, 503, "CREDENTIAL_UNAVAILABLE");
+  return secret;
 }
 export async function execute(o: any, messages: any[], max: number) {
   const c = await db.one(
-    "select c.* from credentials c join supply_pools p on p.credential=c.id where p.id=$1 and c.status='VERIFIED'",
+    "select c.* from credentials c join supply_pools p on p.credential=c.id join providers pr on pr.id=c.provider and pr.enabled where p.id=$1 and c.status='VERIFIED' and c.revision=$2",
     o.pool,
+    o.revision,
   );
-  check(
-    c &&
-      hash(open(c.secret, c.id + c.owner + "controlled-demo:v1")) ===
-        c.identity,
-    503,
-    "CREDENTIAL_UNAVAILABLE",
+  check(c, 503, "CREDENTIAL_UNAVAILABLE");
+  const result = await chatCall(c.provider, reveal(c), o, messages, max);
+  await db.rows(
+    "update credentials set quota=greatest(0,quota-$2) where id=$1",
+    c.id,
+    result.actual,
   );
-  const input = Math.ceil(estimate(messages) / 4),
-    text =
-      "Sandbox response. This controlled model returns deterministic usage for marketplace testing.".slice(
-        0,
-        max * 4,
-      ),
-    output = Math.ceil(text.length / 4);
-  const actual = String(units(o, input, output));
-  check(
-    await db.one(
-      "update credentials set quota=quota-$2 where id=$1 and quota>=$2 returning id",
-      c.id,
-      actual,
-    ),
-    503,
-    "QUOTA_EXHAUSTED",
-  );
-  return { input, output, actual, text };
+  return result;
 }
