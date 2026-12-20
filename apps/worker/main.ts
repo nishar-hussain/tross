@@ -9,7 +9,7 @@ import {
   purchased,
   transfer,
   checkDeal,
-  confirm,
+  confirmPayment,
   sendOnce,
 } from "../../packages/stellar/index.ts";
 import {
@@ -160,7 +160,7 @@ async function sweep() {
           await checkDeal(q);
           await transaction((d) => activate(d, q, q.tx));
         } else if (q.payment_tx) {
-          await confirm(q.payment_tx);
+          await confirmPayment(q, q.payment_tx);
           await transaction(async (d) => {
             check(
               await d.one(
@@ -168,6 +168,10 @@ async function sweep() {
                 q.id,
                 q.payment_tx,
               ),
+            );
+            await d.rows(
+              "update payments set state='CONFIRMED',confirmed_at=now() where id=$1",
+              q.id,
             );
             await journal(
               d,
