@@ -160,7 +160,7 @@ export async function reserve(
       }
     }
     const id = randomUUID(),
-      expires = new Date(Date.now() + (quantity ? 300000 : 120000));
+      expires = new Date(Date.now() + (quantity ? 300000 : ttl * 1000));
     const end = new Date(Math.min(+new Date(o.expires), Date.now() + 86400000));
     if (quantity) check(end > expires, 410, "OFFER_EXPIRES_TOO_SOON");
     await d.rows(
@@ -185,7 +185,17 @@ export async function reserve(
       payer,
       seller.wallet,
       mode,
-      { ...o, objective, eligible: ranked.length, end, policy: p, limits },
+      {
+        ...o,
+        objective,
+        eligible: ranked.length,
+        end,
+        policy: p,
+        limits,
+        network,
+        asset: token,
+        recipient: treasury,
+      },
       o.units,
       o.amount,
       o.fee,
