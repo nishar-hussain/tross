@@ -244,6 +244,16 @@ if (demo && process.argv.includes("--standby")) {
   throw Error("Worker already running");
 }
 console.log("Tross worker ready");
+async function maintenance() {
+  try {
+    await refresh();
+  } catch {
+    console.warn("Verification refresh failed");
+  } finally {
+    setTimeout(maintenance, 1000);
+  }
+}
+void maintenance();
 for (;;) {
   try {
     await sweep();
