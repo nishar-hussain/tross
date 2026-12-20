@@ -318,82 +318,14 @@ export async function gateway(req: Request, res: Response) {
     );
   });
   const start = Date.now();
-  let attempt = 1;
-  async function dispatch() {
-    try {
-      return await execute(q.snapshot, body.messages, body.max_tokens);
-    } catch (error) {
-      if (!(error instanceof Fault) || mode !== "x402") throw error;
-      await db.rows("update offers set status='PAUSED' where pool=$1", q.pool);
-      const policy = q.snapshot.policy;
-      if (
-        !policy ||
-        policy.fallback === false ||
-        (policy.objective === "MANUAL" && !policy.fallback)
-      )
-        throw error;
-      const alternative = await transaction(async (d) => {
-        await commit(d, q, r.id, "0");
-        const limits = q.snapshot.limits.map((l: any) => ({
-          ...l,
-          objective: undefined,
-        }));
-        const other = await reserve(
-          d,
-          { id: q.buyer, wallet: q.payer },
-          {
-            ...policy,
-            objective:
-              policy.objective === "MANUAL" ? "PRICE" : policy.objective,
-            equalCost: q.amount,
-          },
-          input,
-          body.max_tokens,
-          undefined,
-          undefined,
-          limits,
-        );
-        await d.rows("update quotes set state='REPLACED' where id=$1", q.id);
-        await d.rows(
-          "update quotes set state='COMMITTED',original=$2,tx=$3 where id=$1",
-          other.id,
-          q.id,
-          q.tx,
-        );
-        await d.rows(
-          "update api_requests set quote=$2 where id=$1",
-          r.id,
-          other.id,
-        );
-        await d.rows(
-          "update request_attempts set state='FAILED' where request=$1",
-          r.id,
-        );
-        await d.rows(
-          "insert into request_attempts values($1,2,$2,'EXECUTING')",
-          r.id,
-          other.offer,
-        );
-        await journal(
-          d,
-          "SWITCH:" + q.id,
-          "unearned:" + q.id,
-          "unearned:" + other.id,
-          q.amount,
-        );
-        return { ...other, tx: q.tx };
-      }).catch(() => null);
-      if (!alternative) throw error;
-      q = alternative;
-      attempt = 2;
-      return execute(q.snapshot, body.messages, body.max_tokens);
-    }
-  }
+  const attempt = 1;
   let usage;
   try {
-    usage = await dispatch();
+    if (mode === "x402") await recheck(db, q);
+    usage = await execute(q.snapshot, body.messages, body.max_tokens);
   } catch (e) {
-    const definite = e instanceof Fault;
+    const definite =
+      e instanceof Fault && !(e instanceof Upstream && e.uncertain);
     await transaction(async (d) => {
       if (definite) await commit(d, q, r.id, "0");
       else if (mode === "allocation")
@@ -411,8 +343,9 @@ export async function gateway(req: Request, res: Response) {
         definite ? "FAILED" : "UNKNOWN",
         attempt,
       );
-      await d.rows("update offers set status='PAUSED' where pool=$1", q.pool);
     });
+    if (!(e instanceof Fault && e.message === "VERIFICATION_STALE"))
+      await unhealthy(q.offer, e);
     throw new Fault(
       definite ? 503 : 504,
       definite ? "PROVIDER_UNAVAILABLE" : "UPSTREAM_UNKNOWN",
