@@ -26,9 +26,6 @@ export async function gateway(req: Request, res: Response) {
   const input = estimate(body.messages),
     bearer = req.get("authorization") || "";
   check(bearer.startsWith("Bearer "), 401, "INVALID_KEY");
-  const digest = hash(
-    JSON.stringify([body, mode, allocation, profile, req.get("X-Payer")]),
-  );
   let { r, q, cached } = await transaction(async (d) => {
     const k = await d.one(
       "select k.*,u.wallet from api_keys k join users u on u.id=k.owner where k.hash=$1 and not revoked and (expires is null or expires>now()) for update of k",
@@ -39,6 +36,37 @@ export async function gateway(req: Request, res: Response) {
     check(
       (!scopes.models || scopes.models.includes(body.model)) &&
         (!scopes.mode || scopes.mode === "both" || mode === scopes.mode),
+    );
+    check(!profile || !k.profile || profile === k.profile);
+    const route = profile || k.profile;
+    const saved =
+      route &&
+      (await d.one(
+        "select version,policy from route_profiles where owner=$1 and id=$2",
+        k.owner,
+        uuid.parse(route),
+      ));
+    check(!route || saved);
+    const policy = saved?.policy || {};
+    const digest = hash(
+      JSON.stringify([
+        k.owner,
+        body,
+        mode,
+        allocation,
+        route,
+        saved?.version,
+        req.get("X-Payer") || k.wallet,
+      ]),
+    );
+    const payerAddress = req.get("X-Payer") || k.wallet;
+    check(
+      payerAddress === k.wallet ||
+        (await d.one(
+          "select 1 from payment_wallets where owner=$1 and wallet=$2",
+          k.owner,
+          payerAddress,
+        )),
     );
     const old = await d.one(
       "select * from api_requests where key=$1 and idem=$2",
@@ -57,6 +85,8 @@ export async function gateway(req: Request, res: Response) {
         cached: cache && JSON.parse(open(cache.body, old.id)),
       };
     }
+    check(!policy.mode || policy.mode === "both" || policy.mode === mode);
+    await d.rows("select id from users where id=$1 for update", k.owner);
     check(!proof, 409, "QUOTE_REQUIRED");
     const count = await d.one(
       "select count(*) today,count(*) filter(where created>now()-interval '1 minute') recent from api_requests where key=$1 and created>=current_date",
@@ -67,26 +97,8 @@ export async function gateway(req: Request, res: Response) {
       429,
       "RATE_LIMIT",
     );
-    const route = profile || k.profile;
-    const saved =
-      route &&
-      (await d.one(
-        "select policy from route_profiles where owner=$1 and id=$2",
-        k.owner,
-        uuid.parse(route),
-      ));
-    check(!route || saved);
-    const policy = saved?.policy || {};
     const id = randomUUID(),
-      payer = req.get("X-Payer") || k.wallet;
-    check(
-      payer === k.wallet ||
-        (await d.one(
-          "select 1 from payment_wallets where owner=$1 and wallet=$2",
-          k.owner,
-          payer,
-        )),
-    );
+      payer = payerAddress;
     let q;
     if (mode === "allocation") {
       check(!scopes.allocations || scopes.allocations.includes(allocation));
