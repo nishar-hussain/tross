@@ -28,3 +28,33 @@ export function decimal(raw: string, scale: number, round = false) {
     d = 10n ** BigInt((m[2]?.length || 0) + Number(m[3] || 0));
   return String((v + (round ? d - 1n : 0n)) / d);
 }
+export class Upstream extends Fault {
+  constructor(
+    public code: string,
+    public uncertain = false,
+    public wait = 30,
+  ) {
+    super(503, code);
+  }
+}
+export function failure(code: number, retry?: string) {
+  const reason: Record<number, string> = {
+    401: "AUTH_INVALID",
+    402: "QUOTA_EXHAUSTED",
+    403: "ACCESS_DENIED",
+    404: "MODEL_UNAVAILABLE",
+    429: "RATE_LIMITED",
+    400: "BUYER_INPUT",
+    422: "BUYER_INPUT",
+  };
+  return new Upstream(
+    reason[code] || "TRANSIENT",
+    code >= 500,
+    Math.max(
+      1,
+      Math.ceil(
+        Number(retry) || (Date.parse(retry || "") - Date.now()) / 1000 || 30,
+      ),
+    ),
+  );
+}
