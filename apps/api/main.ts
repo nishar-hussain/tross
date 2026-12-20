@@ -475,6 +475,7 @@ async function handle(req: Request, res: Response) {
       delete q.prepared;
       return q;
     }
+    await recheck(db, q);
     check(q.expires > new Date(), 410, "QUOTE_EXPIRED");
     if (post && parts[4] === "prepare") {
       check(q.state === "HELD", 409, "IN_FLIGHT");
