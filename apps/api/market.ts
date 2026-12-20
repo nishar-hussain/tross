@@ -7,13 +7,68 @@ import {
   Fault,
 } from "../../packages/shared/core.ts";
 import { randomUUID } from "node:crypto";
-export const book = (d: DB = db) =>
-  d.rows(`select o.id,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,p.available,o.pool,
- pr.id provider,'PLATFORM_CONTROLLED' verification,h.history,h.ms,h.blocked,h.updated,
- o.cap-coalesce(u.held+u.consumed,0) left_today,m.input_rate,m.output_rate,m.version,m.created price_at
- from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model join model_prices m on m.model=o.model and m.version=(select max(version) from model_prices where model=o.model)
+import { z } from "zod";
+import { enabled, sandbox } from "../../packages/providers/adapter.ts";
+import { env } from "../../packages/database/index.ts";
+import { network, token, treasury } from "../../packages/stellar/index.ts";
+const ttl = z.coerce
+  .number()
+  .int()
+  .min(15)
+  .max(120)
+  .parse(env.QUOTE_TTL_SECONDS || 120);
+export async function book(d: DB = db, held?: string) {
+  const rows = await d.rows(
+    `select o.id,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,
+ least(p.available,c.quota-p.held-p.reserved) available,o.pool,o.revision,pr.id provider,pr.policy_version,
+ h.history,h.ms,h.blocked,h.updated,least(o.cap-coalesce(u.held+u.consumed,0),p.daily_cap-coalesce(pd.held+pd.consumed,0)) left_today,
+ e.details->>'input_rate' input_rate,e.details->>'output_rate' output_rate,e.observed price_at,e.run version
+ from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential and c.revision=o.revision
+ join providers pr on pr.id=c.provider and pr.enabled
+ join lateral(select * from verification_runs where credential=c.id and revision=c.revision and model=o.model order by created desc limit 1) r on r.status='VERIFIED'
+ join verification_evidence e on e.run=r.id and e.expires>clock_timestamp()
  left join offer_health h on h.offer=o.id left join offer_daily_usage u on u.offer=o.id and u.day=current_date
- where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by o.bps,o.created,o.id`);
+ left join pool_days pd on pd.pool=p.id and pd.day=current_date
+ where o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission='APPROVED'
+ and not exists(select 1 from verification_runs probing where probing.credential=c.id and probing.status='PROBING' and probing.created>now()-interval '2 minutes') and c.checked_at>now()-interval '15 minutes' and c.quota>=p.held+p.reserved and (h.blocked is null or h.blocked<=now())
+ and (pr.id='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.decision='APPROVED' and a.policy_version=pr.policy_version and a.expires>now()))
+ and least(o.expires,p.expires)>clock_timestamp() and ($1::uuid is null or o.id=$1) order by o.bps,o.created,o.id`,
+    held,
+  );
+  return rows
+    .filter((o) => enabled(o.provider))
+    .map((o) => ({
+      ...o,
+      live: o.live && env.X402_ENABLED !== "false",
+      bulk: o.bulk && o.provider === sandbox,
+      verification:
+        o.provider === sandbox
+          ? "Sandbox · isolated supply"
+          : "Verified service · balance and funding unknown",
+    }))
+    .filter((o) => (o.live || o.bulk) && (held || BigInt(o.available) > 0n));
+}
+export function publicOffer(o: any) {
+  if (o.provider === sandbox) return o;
+  const { pool, available, cap, left_today, minimum, ...safe } = o;
+  return { ...safe, available: null };
+}
+export async function recheck(d: DB, q: any) {
+  const [o] = await book(d, q.offer);
+  check(
+    q.snapshot.network === network &&
+      q.snapshot.asset === token &&
+      q.snapshot.recipient === treasury &&
+      o &&
+      o.revision === q.snapshot.revision &&
+      o.policy_version === q.snapshot.policy_version &&
+      o.version === q.snapshot.version &&
+      (q.mode === "bulk" ? o.bulk : o.live) &&
+      !(await d.one("select paused from controls")).paused,
+    409,
+    "VERIFICATION_STALE",
+  );
+}
 export async function daily(d: DB, o: any, q: string) {
   await d.rows(
     "insert into pool_days(pool,day) values($1,current_date) on conflict do nothing",
