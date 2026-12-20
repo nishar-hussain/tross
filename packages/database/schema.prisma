@@ -215,6 +215,9 @@ model offer_health {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model offers {
+  listing_intent String?
+  listing_tx String? @unique(map: "listing_transaction")
+  sign_until DateTime? @db.Timestamptz(6)
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   owner             String?             @db.Uuid
   pool              String?             @db.Uuid
