@@ -1037,6 +1037,7 @@ export default function Exchange({ page }: { page: string }) {
                 </div>
                 {best ? (
                   <>
+                    <p>{best.verification} · Seller confirmed at quote time</p>
                     <div className="estimate">
                       <div className="line">
                         <span className="supplier">
@@ -1142,9 +1143,11 @@ export default function Exchange({ page }: { page: string }) {
                       <span className="avatar">
                         {o.label.slice(0, 1).toUpperCase()}
                       </span>
-                      {o.label}
+                      {o.label} <small>{o.verification}</small>
                     </span>
-                    <span>{fmt(o.available)}</span>
+                    <span>
+                      {o.available === null ? "Unknown" : fmt(o.available)}
+                    </span>
                     <span>{o.bps / 10000}×</span>
                     <span className="saving">{(10000 - o.bps) / 100}%</span>
                     <ChevronRight />
