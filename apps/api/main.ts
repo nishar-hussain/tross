@@ -32,7 +32,9 @@ import {
 } from "../../packages/stellar/index.ts";
 import { activate, reconcile, close } from "./accounting.ts";
 import { session, sessionHash, login, auth, validateOrigin } from "./auth.ts";
-import { commit, book, reserve } from "./market.ts";
+import { draft, verifyModel, evidence } from "./verification.ts";
+import { enabled, sandbox } from "../../packages/providers/adapter.ts";
+import { commit, book, reserve, publicOffer, recheck } from "./market.ts";
 import { gateway } from "./gateway.ts";
 const rates = new Map<string, number>();
 const scopes = z.strictObject({
@@ -70,24 +72,42 @@ async function handle(req: Request, res: Response) {
     "NOT_FOUND",
   );
   if (!get) check(origin || req.get("X-Orbit") === "1", 403, "CSRF");
-  if (get && p === "/v1/models")
-    return {
-      object: "list",
-      data: await db.rows(
-        "select distinct o.model id,'model' object,pr.id owned_by from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by o.model",
-      ),
-    };
-  if (get && p === "/providers")
+  if (get && (p === "/v1/models" || p === "/providers")) {
+    const rows = await book(),
+      unique = Array.from(new Map(rows.map((o) => [o.model, o])).values());
+    if (p === "/v1/models")
+      return {
+        object: "list",
+        data: unique.map((o) => ({
+          id: o.model,
+          object: "model",
+          owned_by: o.provider,
+        })),
+      };
     return {
       simulation: demo,
       treasury,
-      models: await db.rows(
-        "select distinct m.model,m.input_rate,m.output_rate,m.version,m.created from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential join providers pr on pr.id=c.provider and pr.enabled join provider_models pm on pm.provider=pr.id and pm.model=o.model join model_prices m on m.model=o.model and m.version=(select max(v.version) from model_prices v where v.model=o.model) where o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by m.model",
+      registry: (
+        await db.rows(
+          "select id from providers where enabled and registry_config is not null",
+        )
+      )
+        .map((x) => x.id)
+        .filter(enabled),
+      models: unique.map(
+        ({ model, input_rate, output_rate, version, price_at }) => ({
+          model,
+          input_rate,
+          output_rate,
+          version,
+          price_at,
+        }),
       ),
-      providers: await db.rows(
-        "select distinct pr.id from providers pr join provider_models pm on pm.provider=pr.id join offers o on o.model=pm.model join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential and c.provider=pr.id where pr.enabled and o.status='ACTIVE' and p.approved and c.status='VERIFIED' and least(o.expires,p.expires)>now() order by pr.id",
-      ),
+      providers: Array.from(new Set(rows.map((o) => o.provider)), (id) => ({
+        id,
+      })),
     };
+  }
   if (
     get &&
     (p === "/market/offers" || /^\/market\/models\/[^/]+\/book$/.test(p))
