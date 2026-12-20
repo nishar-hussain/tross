@@ -1603,6 +1603,51 @@ export default function Exchange({ page }: { page: string }) {
           user.admin ? (
             <section className="panel">
               <h2>Reconciliation</h2>
+              {data["admin/reconcile"].verification?.map((c: any) => (
+                <article key={c.id}>
+                  <b>
+                    {c.provider} · {c.permission}
+                  </b>
+                  <p>
+                    {c.id} · {c.status}
+                  </p>
+                  {["APPROVED", "REJECTED"].map((decision) => (
+                    <button
+                      key={decision}
+                      onClick={() => {
+                        const evidence = window.prompt(
+                          "Enter the operator review record ID for resale and funding policy. Decisions expire in 30 days.",
+                        );
+                        if (evidence)
+                          run(() =>
+                            api("admin/verification/" + c.id + "/review", {
+                              decision,
+                              evidence,
+                              expires: new Date(Date.now() + 30 * 86400000),
+                            }),
+                          );
+                      }}
+                    >
+                      {decision === "APPROVED"
+                        ? "Approve request mode"
+                        : "Reject"}
+                    </button>
+                  ))}
+                </article>
+              ))}
+              <details>
+                <summary>Verification and settlement metrics</summary>
+                <pre>
+                  {JSON.stringify(
+                    [
+                      data["admin/reconcile"].metrics,
+                      data["admin/reconcile"].liabilities,
+                    ],
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
               <pre>
                 {JSON.stringify(data["admin/reconcile"].summary, null, 2)}
               </pre>
