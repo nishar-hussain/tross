@@ -269,14 +269,15 @@ export default function Exchange({ page }: { page: string }) {
     [allocation, J] = useState(""),
     [output, Z] = useState<any>(),
     [label, Label] = useState(""),
-    [sellerProvider, SellerProvider] = useState(""),
+    [sellerProvider, SellerProvider] = useState("controlled-demo"),
+    [credential, setCredential] = useState<any>(),
+    [rotation, setRotation] = useState(""),
+    [providerSecret, setProviderSecret] = useState(""),
+    [proof, setProof] = useState<any>(),
     [sellerModel, SellerModel] = useState(""),
-    [inputRate, InputRate] = useState("1"),
-    [outputRate, OutputRate] = useState("1"),
-    [cap, Cap] = useState("100"),
+    [cap, Cap] = useState(""),
     [bps, Bps] = useState("7000"),
     [days, Days] = useState("7"),
-    [pool, Pool] = useState("New pool"),
     [attest, Attest] = useState(false),
     [modes, Modes] = useState("Both"),
     [floor, Floor] = useState("0.01"),
@@ -375,6 +376,12 @@ export default function Exchange({ page }: { page: string }) {
       B(false);
     }
   }
+  useEffect(() => {
+    setRotation("");
+    setProviderSecret("");
+    setProof(null);
+    setCredential(null);
+  }, [user?.id]);
   const requestedModel =
     typeof window === "undefined"
       ? null
@@ -442,7 +449,9 @@ export default function Exchange({ page }: { page: string }) {
     S("");
     P("");
     E("New key");
-    Pool("New pool");
+    setCredential(null);
+    setProof(null);
+    setProviderSecret("");
     G("Hello Tross");
     U(null);
     J("");
@@ -532,17 +541,19 @@ export default function Exchange({ page }: { page: string }) {
     const expiresAt = new Date(Date.now() + Number(days) * 86400000);
     const listingModel = sellerModel.trim();
     if (!listingModel) throw Error("Enter a model name");
-    if (!/^[-a-zA-Z0-9._/]{1,120}$/.test(listingModel))
-      throw Error("Use letters, numbers, dots, slashes, underscores or hyphens for the model name");
-    let poolId = pool;
-    if (pool === "New pool") {
-      const c = await api("seller/credentials", {
-        provider: sellerProvider.trim(),
-        attest,
-      });
+    if (!/^[-a-zA-Z0-9.:_/]{1,120}$/.test(listingModel))
+      throw Error(
+        "Use letters, numbers, dots, slashes, underscores or hyphens for the model name",
+      );
+    if (!proof?.eligibility.x402 || proof.model !== listingModel)
+      throw Error("Verify this model first");
+    let poolId = data["seller/pools"].find(
+      (x: any) => x.credential === credential.id,
+    )?.id;
+    if (!poolId) {
       poolId = (
         await api("seller/pools", {
-          credentialId: c.id,
+          credentialId: credential.id,
           capacity: atomic(cap),
           expiresAt,
         })
@@ -553,8 +564,7 @@ export default function Exchange({ page }: { page: string }) {
       poolId,
       label,
       providerModelId: listingModel,
-      inputRate: atomic(inputRate),
-      outputRate: atomic(outputRate),
+
       multiplierBps: +bps,
       allowPayPerUse: modes !== "Bulk only",
       allowBulk: modes !== "Per use only",
@@ -565,7 +575,11 @@ export default function Exchange({ page }: { page: string }) {
           ? current.expires
           : expiresAt,
     });
-    N(local ? "Offer published" : "Offer created. Pool approval required.");
+    N("Offer published");
+    setProof(null);
+    setCredential(null);
+    SellerModel("");
+    Cap("");
     Attest(false);
   }
   const connect = (
@@ -1214,29 +1228,194 @@ export default function Exchange({ page }: { page: string }) {
               <h2>
                 <Layers /> List capacity
               </h2>
-              <p>Publish a model and capacity you are authorized to provide.</p>
-              {pool === "New pool" && (
-                <Field label="Provider identifier" value={sellerProvider} set={SellerProvider} />
+              <p>
+                Use a dedicated, restricted inference key. Never enter an
+                administrator or wallet secret.
+              </p>
+              <Field
+                label="Provider"
+                options={(data.registry || []).map((id: string) => ({
+                  id,
+                  name:
+                    id === "controlled-demo"
+                      ? "Controlled sandbox"
+                      : "OpenRouter",
+                }))}
+                value={sellerProvider}
+                set={(v: string) => {
+                  SellerProvider(v);
+                  setRotation("");
+                  setProviderSecret("");
+                  setCredential(null);
+                  setProof(null);
+                  SellerModel("");
+                  Modes("Per use only");
+                }}
+              />
+              {rotation && (
+                <p>
+                  Replacing the key for {short(rotation)} pauses its offers
+                  until reverified.{" "}
+                  <button
+                    onClick={() => {
+                      setRotation("");
+                      setProviderSecret("");
+                    }}
+                  >
+                    Cancel replacement
+                  </button>
+                </p>
+              )}
+              <Field
+                type="password"
+                label="Dedicated provider key"
+                value={providerSecret}
+                set={(v: string) => {
+                  setProviderSecret(v);
+                  setCredential(null);
+                  setProof(null);
+                }}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={attest}
+                  onChange={(e) => Attest(e.target.checked)}
+                />{" "}
+                I have permission to list this capacity and save the encrypted
+                key.
+              </label>
+              <button
+                disabled={!attest || !providerSecret}
+                onClick={() =>
+                  run(async () => {
+                    const c = await api(
+                      "seller/credentials" + (rotation ? "/" + rotation : ""),
+                      {
+                        provider: sellerProvider,
+                        secret: providerSecret,
+                        attest,
+                      },
+                    );
+                    setRotation("");
+                    setProviderSecret("");
+                    setCredential(c);
+                    SellerModel("");
+                    setProof(null);
+                    Cap("");
+                  })
+                }
+              >
+                Validate and save encrypted key
+              </button>
+              {credential && (
+                <>
+                  <p>
+                    Key accepted · Spending allowance{" "}
+                    {fmt(credential.allowance)} USD · Account balance{" "}
+                    {credential.balance === null
+                      ? "unknown"
+                      : fmt(credential.balance) + " sandbox units"}
+                  </p>
+                  <Field
+                    label="Model to verify"
+                    value={sellerModel}
+                    set={(v: string) => {
+                      SellerModel(v);
+                      setProof(null);
+                    }}
+                    options={[
+                      "",
+                      ...credential.models.map((m: any) => m.model),
+                    ]}
+                  />
+                  <p>
+                    {sellerProvider === "openrouter"
+                      ? "This probe and subsequent calls can spend real provider credits, even on Testnet."
+                      : "Sandbox quota is metered independently."}{" "}
+                    Probe limit 16 output tokens.
+                  </p>
+                  <button
+                    disabled={!sellerModel}
+                    onClick={() =>
+                      run(async () => {
+                        setProof(null);
+                        const v = await api(
+                          "seller/credentials/" + credential.id + "/verify",
+                          { model: sellerModel, consent: true },
+                        );
+                        setProof(v);
+                        if (!v.eligibility.bulk) Modes("Per use only");
+                      })
+                    }
+                  >
+                    Verify model
+                  </button>
+                  {proof && (
+                    <article aria-live="polite">
+                      <b>
+                        {proof.model} · {proof.status}
+                      </b>
+                      {proof.details && (
+                        <p>
+                          Provider reference per million tokens ·{" "}
+                          {fmt(proof.details.input_rate)} in /{" "}
+                          {fmt(proof.details.output_rate)} out ·{" "}
+                          {time(proof.observed)}
+                          <br />
+                          Funding {proof.details.funding} · Isolation{" "}
+                          {proof.details.isolation}
+                        </p>
+                      )}
+                      <p>
+                        Resale {proof.permission} · x402{" "}
+                        {proof.eligibility.x402 ? "eligible" : "disabled"} ·
+                        Bulk {proof.eligibility.bulk ? "eligible" : "disabled"}
+                      </p>
+                      <p>{proof.eligibility.reasons.join(" · ")}</p>
+                      {!proof.eligibility.x402 && (
+                        <>
+                          <p>
+                            Provide permission evidence to the operator for
+                            credential {credential.id}.
+                          </p>
+                          <button
+                            onClick={() =>
+                              run(async () =>
+                                setProof(
+                                  await api(
+                                    "seller/credentials/" +
+                                      credential.id +
+                                      "/verification?model=" +
+                                      encodeURIComponent(sellerModel),
+                                  ),
+                                ),
+                              )
+                            }
+                          >
+                            Refresh decision
+                          </button>
+                        </>
+                      )}
+                    </article>
+                  )}
+                  {data["seller/pools"].some(
+                    (x: any) => x.credential === credential.id,
+                  ) ? (
+                    <p>Shares your existing pool and its expiry.</p>
+                  ) : (
+                    <Field
+                      label={
+                        "Spending ceiling · maximum " +
+                        fmt(proof?.quota || credential.maximum)
+                      }
+                      value={cap}
+                      set={Cap}
+                    />
+                  )}
+                </>
               )}
               <Field label="Public listing name" value={label} set={Label} />
-              <Field label="Model identifier" value={sellerModel} set={SellerModel} />
-              <Field label="Input reference rate · USDC per 1M tokens" value={inputRate} set={InputRate} />
-              <Field label="Output reference rate · USDC per 1M tokens" value={outputRate} set={OutputRate} />
-              <Field
-                label="Supply"
-                value={pool}
-                set={Pool}
-                options={[
-                  "New pool",
-                  ...data["seller/pools"].map((p: any) => ({
-                    id: p.id,
-                    name: short(p.id) + " · " + fmt(p.available),
-                  })),
-                ]}
-              />
-              {pool === "New pool" && (
-                <Field label="Reference units" value={cap} set={Cap} />
-              )}
               <Field
                 label="Price multiplier · basis points"
                 value={bps}
@@ -1246,22 +1425,24 @@ export default function Exchange({ page }: { page: string }) {
                 label="Modes"
                 value={modes}
                 set={Modes}
-                options={["Both", "Per use only", "Bulk only"]}
+                options={
+                  proof?.eligibility.bulk
+                    ? ["Both", "Per use only", "Bulk only"]
+                    : ["Per use only"]
+                }
               />
               <Field label="Minimum bulk quantity" value={floor} set={Floor} />
               <Field label="Daily limit" value={limit} set={Limit} />
               <Field label="Validity · days" value={days} set={Days} />
-              <label>
-                <input
-                  type="checkbox"
-                  checked={attest}
-                  onChange={(e) => Attest(e.target.checked)}
-                />{" "}
-                I have permission to list this capacity.
-              </label>
+
               <button
                 className="primary full"
-                disabled={!attest || !label || !sellerModel.trim() || (pool === "New pool" && !sellerProvider.trim())}
+                disabled={
+                  !attest ||
+                  !label ||
+                  !proof?.eligibility.x402 ||
+                  (modes !== "Per use only" && !proof?.eligibility.bulk)
+                }
                 onClick={() => run(publish)}
               >
                 Publish at {Number(bps) / 10000}×
@@ -1282,7 +1463,10 @@ export default function Exchange({ page }: { page: string }) {
                   .map((o: any) => (
                     <article key={o.id}>
                       <b>
-                        {o.label} · {o.approved ? o.status : "PENDING REVIEW"}
+                        {o.label} ·{" "}
+                        {o.status === "ACTIVE" && !o.listed
+                          ? "OFF MARKET"
+                          : o.status}
                       </b>
                       <Meter
                         remaining={o.available}
@@ -1294,7 +1478,8 @@ export default function Exchange({ page }: { page: string }) {
                         )}
                       />
                       <p>
-                        {o.model} · {o.bps / 10000}× · {o.live ? "x402 " : ""}
+                        {o.reason || o.credential_reason} {o.model} ·{" "}
+                        {o.bps / 10000}× · {o.live ? "x402 " : ""}
                         {o.bulk ? "Bulk" : ""}
                         <br />
                         {fmt(o.available)} available · {fmt(o.held)} held ·{" "}
@@ -1337,24 +1522,40 @@ export default function Exchange({ page }: { page: string }) {
                         Edit price
                       </button>{" "}
                       <button
+                        onClick={() => {
+                          const p = data["seller/pools"].find(
+                            (p: any) => p.id === o.pool,
+                          );
+                          setRotation(p.credential);
+                          SellerProvider(p.provider);
+                          setProviderSecret("");
+                          setCredential(null);
+                          setProof(null);
+                          Attest(false);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        Replace key
+                      </button>{" "}
+                      <button
                         onClick={() =>
-                          run(() =>
-                            api(
+                          confirm(
+                            "Run another metered verification probe? This may use real credits.",
+                          ) &&
+                          run(async () => {
+                            await api(
                               "seller/credentials/" +
                                 data["seller/pools"].find(
                                   (p: any) => p.id === o.pool,
-                                ).credential,
-                              {
-                                attest: true,
-                                provider: data["seller/pools"].find(
-                                  (p: any) => p.id === o.pool,
-                                )?.provider,
-                              },
-                            ),
-                          )
+                                ).credential +
+                                "/verify",
+                              { model: o.model, consent: true },
+                            );
+                            N("Model verified");
+                          })
                         }
                       >
-                        Rotate
+                        Reverify
                       </button>{" "}
                       <button
                         onClick={() =>
