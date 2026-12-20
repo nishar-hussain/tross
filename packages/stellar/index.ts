@@ -13,6 +13,8 @@ import {
   rpc,
   xdr,
 } from "@stellar/stellar-sdk";
+import { HTTPFacilitatorClient } from "@x402/core/server";
+import { x402Facilitator } from "@x402/core/facilitator";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
 import { createEd25519Signer, getUsdcAddress } from "@x402/stellar";
 import {
@@ -24,16 +26,30 @@ import { check } from "../shared/core.ts";
 import { hash, seal, open } from "../providers/index.ts";
 export const network = "stellar:testnet",
   pass = Networks.TESTNET,
-  server = new rpc.Server("https://soroban-testnet.stellar.org");
+  server = new rpc.Server(
+    env.STELLAR_RPC_URL || "https://soroban-testnet.stellar.org",
+  );
 const key = (role: string) => Keypair.fromSecret(env[role + "_SECRET"]!);
 export const token = getUsdcAddress(network),
   treasury = demo ? "local-simulator" : key("TREASURY").publicKey();
 const escrow = () => new Contract(env.CAPACITY_ESCROW_CONTRACT_ID!);
+if (env.X402_FACILITATOR_URL)
+  check(
+    new URL(env.X402_FACILITATOR_URL).protocol === "https:",
+    503,
+    "HTTPS_REQUIRED",
+  );
 const facilitator = demo
   ? null
-  : new ExactStellarScheme([
-      createEd25519Signer(env.FACILITATOR_SECRET!, network),
-    ]);
+  : env.X402_FACILITATOR_URL
+    ? new HTTPFacilitatorClient({ url: env.X402_FACILITATOR_URL })
+    : new x402Facilitator().register(
+        network,
+        new ExactStellarScheme(
+          [createEd25519Signer(env.FACILITATOR_SECRET!, network)],
+          { rpcConfig: { url: env.STELLAR_RPC_URL } },
+        ),
+      );
 const addr = (v: string) => new Address(v).toScVal(),
   num = (v: any, type: "u64" | "i128" = "i128") => sc(BigInt(v), { type }),
   id = (v: string) => sc(Buffer.from(hash(v), "hex"));
@@ -59,13 +75,31 @@ export async function read(method: string, ...args: any[]) {
 export async function ready() {
   if (demo) return;
   check((await server.getNetwork()).passphrase === pass, 503, "WRONG_NETWORK");
+  const support = await facilitator!.getSupported();
+  check(
+    new Asset(
+      "USDC",
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    ).contractId(pass) === token &&
+      (!env.STELLAR_USDC_CONTRACT_ID ||
+        env.STELLAR_USDC_CONTRACT_ID === token) &&
+      (!env.TREASURY_ADDRESS || env.TREASURY_ADDRESS === treasury) &&
+      support.kinds.some(
+        (k) =>
+          k.x402Version === 2 &&
+          k.network === network &&
+          k.scheme === "exact" &&
+          k.extra?.areFeesSponsored === true,
+      ),
+    503,
+    "UNSUPPORTED_FACILITATOR",
+  );
   const cfg = await read("settings");
   check(
     cfg.operator === key("OPERATOR").publicKey() &&
       cfg.token === token &&
       cfg.recipient === treasury &&
-      !cfg.paused &&
-      facilitator?.areFeesSponsored,
+      !cfg.paused,
     503,
     "CONFIG_MISMATCH",
   );
