@@ -292,7 +292,7 @@ export default function Exchange({ page }: { page: string }) {
     (objective === "MANUAL" && allowed.find((o: any) => o.id === offer)) ||
     allowed[0];
   const units =
-    byCash && candidate
+    bulk && byCash && candidate
       ? String(
           budget(
             BigInt(atomic(quantity)),
@@ -323,16 +323,20 @@ export default function Exchange({ page }: { page: string }) {
     ]);
     const d: any = { ...catalog, ...market, user };
     if (
-      !requestedModel &&
+      !catalog.models.some((m: any) => m.model === requestedModel) &&
       catalog.models.length &&
-      !catalog.models.some((m: any) => m.model === model)
+      page === "Swap"
     )
-      A(catalog.models[0].model);
+      A((current) =>
+        catalog.models.some((m: any) => m.model === current)
+          ? current
+          : catalog.models[0].model,
+      );
     if (
       requestedModel &&
       catalog.models.some((m: any) => m.model === requestedModel)
     )
-      A(requestedModel);
+      A((current) => current || requestedModel);
     if (user)
       await Promise.all(
         [
