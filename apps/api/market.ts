@@ -9,7 +9,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { enabled, sandbox } from "../../packages/providers/adapter.ts";
-import { env } from "../../packages/database/index.ts";
+import { demo, env } from "../../packages/database/index.ts";
 import { network, token, treasury } from "../../packages/stellar/index.ts";
 const ttl = z.coerce
   .number()
@@ -17,9 +17,10 @@ const ttl = z.coerce
   .min(15)
   .max(120)
   .parse(env.QUOTE_TTL_SECONDS || 120);
-export async function book(d: DB = db, held?: string) {
+export const fixtureMode = demo && env.LISTING_FIXTURES === "true";
+export async function book(d: DB = db, held?: string, validatingDraft = false) {
   const rows = await d.rows(
-    `select o.id,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,
+    `select o.id,o.listing_tx,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,
  least(p.available,c.quota-p.held-p.reserved) available,o.pool,o.revision,pr.id provider,pr.policy_version,
  h.history,h.ms,h.blocked,h.updated,least(o.cap-coalesce(u.held+u.consumed,0),p.daily_cap-coalesce(pd.held+pd.consumed,0)) left_today,
  e.details->>'input_rate' input_rate,e.details->>'output_rate' output_rate,e.observed price_at,e.run version
@@ -29,11 +30,12 @@ export async function book(d: DB = db, held?: string) {
  join verification_evidence e on e.run=r.id and e.expires>clock_timestamp()
  left join offer_health h on h.offer=o.id left join offer_daily_usage u on u.offer=o.id and u.day=current_date
  left join pool_days pd on pd.pool=p.id and pd.day=current_date
- where o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission='APPROVED'
+ where (o.listing_tx is not null or $2::boolean) and o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission='APPROVED'
  and not exists(select 1 from verification_runs probing where probing.credential=c.id and probing.status='PROBING' and probing.created>now()-interval '2 minutes') and c.checked_at>now()-interval '15 minutes' and c.quota>=p.held+p.reserved and (h.blocked is null or h.blocked<=now())
  and (pr.id='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.decision='APPROVED' and a.policy_version=pr.policy_version and a.expires>now()))
  and least(o.expires,p.expires)>clock_timestamp() and ($1::uuid is null or o.id=$1) order by o.bps,o.created,o.id`,
     held,
+    fixtureMode || (validatingDraft && !!held),
   );
   return rows
     .filter((o) => enabled(o.provider))
