@@ -212,3 +212,46 @@ export function paid(models: Descriptor[], model: string) {
   );
   return m;
 }
+export async function chatCall(
+  p: string,
+  key: string,
+  m: Descriptor,
+  messages: any[],
+  max: number,
+) {
+  const r = await call(p, key, "/chat/completions", {
+    model: m.model,
+    messages,
+    max_tokens: max,
+    stream: false,
+    ...(p === sandbox
+      ? {}
+      : { provider: { allow_fallbacks: false, require_parameters: true } }),
+  });
+  const c = r?.choices?.[0],
+    text = c?.message?.content,
+    input = r?.usage?.prompt_tokens,
+    output = r?.usage?.completion_tokens;
+  if (r?.error) throw failure(Number(r.error.code) || 500);
+  if (
+    r?.model !== m.model ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    c.message.role !== "assistant" ||
+    !["stop", "length"].includes(c.finish_reason) ||
+    !Number.isSafeInteger(input) ||
+    input <= 0 ||
+    !Number.isSafeInteger(output) ||
+    output <= 0 ||
+    output > max ||
+    input > Buffer.byteLength(JSON.stringify(messages)) + 64
+  )
+    throw new Upstream("INTEGRITY_FAILURE", true);
+  return {
+    input,
+    output,
+    text,
+    actual: String(units(m, input, output)),
+    finish: c.finish_reason,
+  };
+}
