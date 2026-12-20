@@ -63,10 +63,23 @@ export async function actor(name: string) {
     return data;
   };
 }
+export function controlledKey() {
+  const path = ".local/controlled.json",
+    config = JSON.parse(readFileSync(path, "utf8"));
+  const secret = crypto.randomUUID();
+  config.accounts.push({
+    id: crypto.randomUUID(),
+    secret,
+    limit: "100000000",
+    fixture: true,
+  });
+  writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+  return secret;
+}
 export async function list(
   name: string,
   bps: number,
-  quantity = "1000000000",
+  quantity = "50000000",
   label = name,
 ) {
   const seller = await actor(name),
@@ -74,6 +87,11 @@ export async function list(
   const c = await seller("/seller/credentials", {
     provider: "controlled-demo",
     attest: true,
+    secret: controlledKey(),
+  });
+  await seller("/seller/credentials/" + c.id + "/verify", {
+    model: "demo-chat-v1",
+    consent: true,
   });
   const pool = await seller("/seller/pools", {
     credentialId: c.id,
