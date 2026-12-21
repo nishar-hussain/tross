@@ -28,7 +28,6 @@ import {
   BriefcaseBusiness,
   KeyRound,
 } from "lucide-react";
-import { createExchangeClient } from "../../../packages/x402-client";
 import { budget } from "../../../packages/shared/core";
 import Brand from "./brand";
 
@@ -255,7 +254,6 @@ export default function Exchange({ page }: { page: string }) {
     [busy, B] = useState(false),
     [notice, N] = useState(""),
     [menu, M] = useState(false),
-    [key, K] = useState(""),
     [secret, S] = useState(""),
     [model, A] = useState(""),
     [bulk, T] = useState(false),
@@ -273,10 +271,7 @@ export default function Exchange({ page }: { page: string }) {
     [clock, C] = useState(0),
     [profile, P] = useState(""),
     [existing, E] = useState("New key"),
-    [prompt, G] = useState("Hello Tross"),
-    [tokens, W] = useState("128"),
     [allocation, J] = useState(""),
-    [output, Z] = useState<any>(),
     [label, Label] = useState(""),
     [sellerProvider, SellerProvider] = useState("controlled-demo"),
     [credential, setCredential] = useState<any>(),
@@ -459,17 +454,14 @@ export default function Exchange({ page }: { page: string }) {
     const { xdr } = await api(scope + "/challenge", { wallet });
     const signedTxXdr = await kit.signTransaction(xdr, wallet);
     await api(scope + "/verify", { wallet, xdr: signedTxXdr });
-    K("");
     S("");
     P("");
     E("New key");
     setCredential(null);
     setProof(null);
     setProviderSecret("");
-    G("Hello Tross");
     U(null);
     J("");
-    Z(null);
     M(false);
   }
   async function configure() {
@@ -480,59 +472,12 @@ export default function Exchange({ page }: { page: string }) {
         profile: p.id,
         scopes: { models: [model], mode: "both", maxTotalAtomic: atomic(max) },
       });
-      K(k.key);
       S(k.key);
     } else {
       await api("keys/" + existing, { profile: p.id }, "PATCH");
-      K("");
       S("");
     }
     N("Route saved. No payment or capacity hold.");
-  }
-  async function test() {
-    const f = local || allocation ? null : await import("./wallet");
-    const client = createExchangeClient({
-      apiKey: key,
-      profile: profile || undefined,
-      baseURL: origin,
-      local,
-      signer: f
-        ? {
-            address: user.wallet,
-            signAuthEntry: async (x) => {
-              const r = await f.signAuthEntry(x, user.wallet);
-              if (!r.signedAuthEntry) throw Error("Declined");
-              return {
-                signedAuthEntry: r.signedAuthEntry,
-                signerAddress: r.signerAddress,
-              };
-            },
-          }
-        : undefined,
-      recipient: data.treasury,
-      maxPaymentAtomic: atomic(max),
-      budgetAtomic: atomic(max),
-      approve: async (n) =>
-        confirm(
-          "Authorize " +
-            fmt(n) +
-            " " +
-            (local ? "simulated" : "Testnet") +
-            " USDC? Fixed price even if output is shorter.",
-        ),
-    });
-    Z(null);
-    Z(
-      await client.chat(
-        {
-          model,
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: +tokens,
-          stream: false,
-        },
-        allocation || undefined,
-      ),
-    );
   }
   async function buy() {
     const path = "bulk/quotes/" + quote.id;
@@ -799,54 +744,6 @@ export default function Exchange({ page }: { page: string }) {
       <Clip value={secret} />
       <button onClick={() => S("")}>Hide key</button>
     </section>
-  );
-  const testPanel = user && (
-    <details open={!!profile || !!allocation}>
-      <summary>Test API request</summary>
-      <Field
-        label="Marketplace key · memory only"
-        type="password"
-        value={key}
-        set={K}
-      />
-      <Field
-        label="Payment mode"
-        value={allocation || "x402"}
-        set={(a: string) => {
-          J(a === "x402" ? "" : a);
-          if (lookup(a)) A(lookup(a).snapshot.model);
-        }}
-        options={[
-          "x402",
-          ...data.allocations
-            .filter((a: any) => a.state === "ACTIVE")
-            .map((a: any) => ({
-              id: a.id,
-              name: "Allocation · " + short(a.id),
-            })),
-        ]}
-      />
-      <Field label="Prompt" value={prompt} set={G} />
-      <Field label="Maximum output tokens" value={tokens} set={W} />
-      <button
-        className="primary full"
-        disabled={!key}
-        onClick={() => run(test)}
-      >
-        Send request <ArrowRight />
-      </button>
-      {output && (
-        <article>
-          {output.choices?.[0]?.message.content}
-          <p>
-            {fmt(output.exchange?.actualRefAtomic)} units consumed ·{" "}
-            {output.exchange?.paymentState}
-          </p>
-          {tx(output.exchange?.transactionHash)}
-          <Clip value={output.id} />
-        </article>
-      )}
-    </details>
   );
   return (
     <main className="exchange">
@@ -1219,7 +1116,6 @@ export default function Exchange({ page }: { page: string }) {
                   </p>
                 </>
               )}
-              {!bulk && testPanel}
             </section>
             <div>
               <section className="panel preview">

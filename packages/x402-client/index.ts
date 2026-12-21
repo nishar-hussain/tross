@@ -95,7 +95,10 @@ export function createExchangeClient(opts: Options) {
         r = await send();
       }
       const result = await r.json();
-      if (!r.ok) throw Error(result.error?.message || "Request failed");
+      if (!r.ok)
+        throw Object.assign(Error(result.error?.message || "Request failed"), {
+          code: result.error?.code,
+        });
       return result;
     },
   };

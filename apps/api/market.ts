@@ -133,6 +133,7 @@ export async function reserve(
     quantity,
     limits,
   );
+  let ownOffers = 0;
   for (const o of ranked) {
     const pool = await d.one(
       "select * from supply_pools where id=$1 and approved and available>=$2 and expires>clock_timestamp() for update",
@@ -145,7 +146,11 @@ export async function reserve(
       o.id,
       o.bps,
     );
-    if (!seller || seller.id === buyer.id) continue;
+    if (!seller) continue;
+    if (seller.id === buyer.id) {
+      ownOffers++;
+      continue;
+    }
     if (
       !(await book(d, o.id)).some(
         (x) =>
@@ -214,6 +219,8 @@ export async function reserve(
       );
     return q;
   }
+  if (ownOffers > 0 && ownOffers === ranked.length)
+    throw new Fault(403, "OWN_OFFERS_ONLY");
   throw new Fault(503, "NO_ELIGIBLE_OFFER");
 }
 export async function holdAllocation(
