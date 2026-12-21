@@ -1,0 +1,15 @@
+name: tross-usdc
+services:
+  db:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PGPASSWORD:?run pnpm demo:usdc}
+      POSTGRES_DB: tross
+    ports: ["127.0.0.1:55440:5432"]
+    volumes: ["tross-usdc:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tross"]
+      interval: 2s
+      retries: 20
+volumes:
+  tross-usdc:

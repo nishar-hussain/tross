@@ -66,8 +66,17 @@ function failed(error: Error) {
 }
 
 async function main() {
+  const usdc = process.env.TROSS_PROFILE === "usdc";
+  if (usdc) {
+    const occupied = await fetch("http://127.0.0.1:4000/health/ready", {
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => null);
+    if (occupied)
+      throw Error("Stop the running Tross dev server before starting the USDC demo");
+  }
   await launch(["scripts/setup.mjs"]);
-  const config = parseEnv(readFileSync(".env", "utf8"));
+  const config = parseEnv(readFileSync(usdc ? ".env.usdc" : ".env", "utf8"));
+  if (usdc) Object.assign(process.env, config);
   lock = new pg.Client({
     connectionString: process.env.DATABASE_URL || config.DATABASE_URL,
   });
@@ -93,7 +102,7 @@ async function main() {
   ).catch(failed);
   for (let i = 0; i < 60 && !stopping; i++) {
     const r = await fetch("http://127.0.0.1:4000/health/ready", {
-      signal: AbortSignal.timeout(1000),
+      signal: AbortSignal.timeout(usdc ? 10000 : 1000),
     }).catch(() => null);
     if (r?.ok) {
       void launch(

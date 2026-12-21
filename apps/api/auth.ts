@@ -52,7 +52,7 @@ export async function login(res: Response, wallet: string) {
   );
   res.cookie("orbit", secret, {
     sameSite: "strict",
-    secure: !demo,
+    secure: configured.protocol === "https:",
     httpOnly: true,
     maxAge: 3600000,
   });

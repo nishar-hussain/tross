@@ -21,6 +21,9 @@ if (
   (demo &&
     (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(env.WEB_ORIGIN || "") ||
       env.NODE_ENV === "production")) ||
+  (!demo &&
+    !/^https:\/\//.test(env.WEB_ORIGIN || "") &&
+    !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(env.WEB_ORIGIN || "")) ||
   (env.STELLAR_NETWORK && env.STELLAR_NETWORK !== "stellar:testnet")
 )
   throw Error("Invalid environment");
