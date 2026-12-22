@@ -14,6 +14,7 @@ import {
   rpc,
   xdr,
 } from "@stellar/stellar-sdk";
+import { weather, weatherPath } from "../shared/service.ts";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
@@ -40,6 +41,15 @@ if (env.X402_FACILITATOR_URL)
     503,
     "HTTPS_REQUIRED",
   );
+const maxTransactionFeeStroops = Number(
+  env.X402_MAX_TRANSACTION_FEE_STROOPS ?? 50000,
+);
+if (
+  !Number.isSafeInteger(maxTransactionFeeStroops) ||
+  maxTransactionFeeStroops < 100 ||
+  maxTransactionFeeStroops > 1000000
+)
+  throw Error("Invalid x402 sponsored fee ceiling");
 const facilitator = demo
   ? null
   : env.X402_FACILITATOR_URL
@@ -48,7 +58,7 @@ const facilitator = demo
         network,
         new ExactStellarScheme(
           [createEd25519Signer(env.FACILITATOR_SECRET!, network)],
-          { rpcConfig: { url: env.STELLAR_RPC_URL } },
+          { rpcConfig: { url: env.STELLAR_RPC_URL }, maxTransactionFeeStroops },
         ),
       );
 const addr = (v: string) => new Address(v).toScVal(),
@@ -120,8 +130,10 @@ export function challenge(q: any) {
   return encodePaymentRequiredHeader({
     x402Version: 2,
     resource: {
-      url: env.WEB_ORIGIN + "/v1/chat/completions",
-      description: "Fixed price chat",
+      url:
+        env.WEB_ORIGIN +
+        (q.snapshot.model === weather ? weatherPath : "/v1/chat/completions"),
+      description: "Fixed price request",
       mimeType: "application/json",
     },
     accepts: [requirements(q)],
@@ -144,6 +156,12 @@ export async function verify(q: any, proof: string) {
       payload.accepted.payTo === treasury,
   );
   const verified = await facilitator!.verify(payload, r);
+  check(
+    verified.invalidReason !==
+      "invalid_exact_stellar_payload_fee_exceeds_maximum",
+    503,
+    "SPONSOR_FEE_LIMIT",
+  );
   check(verified.isValid && verified.payer === q.payer, 403, "INVALID_PROOF");
   const tx = new Transaction(String(payload.payload.transaction), pass);
   const op = tx.operations[0];
