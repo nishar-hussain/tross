@@ -13,7 +13,12 @@ import type { Request, Response } from "express";
 const signer = demo ? Keypair.random() : Keypair.fromSecret(env.AUTH_SECRET!);
 const configured = new URL(env.WEB_ORIGIN!);
 const allowedOrigins = new Set([configured.origin]);
-if (demo && ["localhost", "127.0.0.1"].includes(configured.hostname)) {
+// Both dev launchers bind Next to loopback. Keep each challenge bound to
+// the actual browser hostname and restrict the alias to the configured port.
+if (
+  (demo || (env.TROSS_PROFILE === "usdc" && env.NODE_ENV !== "production")) &&
+  ["localhost", "127.0.0.1"].includes(configured.hostname)
+) {
   const alias = new URL(configured.origin);
   alias.hostname =
     configured.hostname === "localhost" ? "127.0.0.1" : "localhost";
