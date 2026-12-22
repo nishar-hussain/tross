@@ -1,4 +1,8 @@
 import {
+  speech,
+  speechPath,
+  speechInput,
+  characters,
   weather,
   weatherPath,
   weatherInput,
@@ -23,15 +27,24 @@ import { Upstream } from "../../packages/providers/adapter.ts";
 import { journal, enqueue } from "./accounting.ts";
 export async function gateway(req: Request, res: Response) {
   const dataOperation = req.path.endsWith(weatherPath);
-  const body = dataOperation
+  const audio = req.path.endsWith(speechPath);
+  const body = audio
       ? chat.parse({
-          model: weather,
+          model: speech,
           messages: [
-            { role: "user", content: weatherInput.parse(req.body).city },
+            { role: "user", content: speechInput.parse(req.body).input },
           ],
           max_tokens: 1,
         })
-      : chat.parse(req.body),
+      : dataOperation
+        ? chat.parse({
+            model: weather,
+            messages: [
+              { role: "user", content: weatherInput.parse(req.body).city },
+            ],
+            max_tokens: 1,
+          })
+        : chat.parse(req.body),
     mode = req.get("X-API-Payment-Mode"),
     allocation = req.get("X-Allocation-ID"),
     idem = req.get("Idempotency-Key"),
@@ -39,13 +52,16 @@ export async function gateway(req: Request, res: Response) {
     profile = req.get("X-Route-Profile-ID");
   check(
     dataOperation === (body.model === weather) &&
-      (!dataOperation || mode === "x402"),
+      audio === (body.model === speech) &&
+      (!(dataOperation || audio) || mode === "x402"),
     422,
     "INVALID_OPERATION",
   );
   check(mode === "x402" || mode === "allocation", 422, "MODE_REQUIRED");
   check(idem && idem.length <= 160, 422, "IDEMPOTENCY_REQUIRED");
-  const input = estimate(body.messages),
+  const input = audio
+      ? characters(body.messages[0].content)
+      : estimate(body.messages),
     bearer = req.get("authorization") || "";
   check(bearer.startsWith("Bearer "), 401, "INVALID_KEY");
   let { r, q, cached } = await transaction(async (d) => {
@@ -398,29 +414,38 @@ export async function gateway(req: Request, res: Response) {
   const { input: i, output, actual, text } = usage;
   const response = {
     id: r.id,
-    ...(dataOperation
+    ...(audio
       ? {
-          object: "service.result",
-          service: weather,
-          result: JSON.parse(text),
-          usage: { requests: 1 },
+          object: "audio.speech",
+          model: speech,
+          audio: text,
+          format: "mp3",
+          encoding: "base64",
+          usage: { characters: i },
         }
-      : {
-          object: "chat.completion",
-          model: body.model,
-          choices: [
-            {
-              index: 0,
-              finish_reason: usage.finish,
-              message: { role: "assistant", content: text },
+      : dataOperation
+        ? {
+            object: "service.result",
+            service: weather,
+            result: JSON.parse(text),
+            usage: { requests: 1 },
+          }
+        : {
+            object: "chat.completion",
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                finish_reason: usage.finish,
+                message: { role: "assistant", content: text },
+              },
+            ],
+            usage: {
+              prompt_tokens: i,
+              completion_tokens: output,
+              total_tokens: i + output,
             },
-          ],
-          usage: {
-            prompt_tokens: i,
-            completion_tokens: output,
-            total_tokens: i + output,
-          },
-        }),
+          }),
     exchange: {
       requestId: r.id,
       offerId: q.offer,
