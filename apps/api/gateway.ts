@@ -1,3 +1,8 @@
+import {
+  weather,
+  weatherPath,
+  weatherInput,
+} from "../../packages/shared/service.ts";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
@@ -17,12 +22,27 @@ import { unhealthy } from "./verification.ts";
 import { Upstream } from "../../packages/providers/adapter.ts";
 import { journal, enqueue } from "./accounting.ts";
 export async function gateway(req: Request, res: Response) {
-  const body = chat.parse(req.body),
+  const dataOperation = req.path.endsWith(weatherPath);
+  const body = dataOperation
+      ? chat.parse({
+          model: weather,
+          messages: [
+            { role: "user", content: weatherInput.parse(req.body).city },
+          ],
+          max_tokens: 1,
+        })
+      : chat.parse(req.body),
     mode = req.get("X-API-Payment-Mode"),
     allocation = req.get("X-Allocation-ID"),
     idem = req.get("Idempotency-Key"),
     proof = req.get("PAYMENT-SIGNATURE"),
     profile = req.get("X-Route-Profile-ID");
+  check(
+    dataOperation === (body.model === weather) &&
+      (!dataOperation || mode === "x402"),
+    422,
+    "INVALID_OPERATION",
+  );
   check(mode === "x402" || mode === "allocation", 422, "MODE_REQUIRED");
   check(idem && idem.length <= 160, 422, "IDEMPOTENCY_REQUIRED");
   const input = estimate(body.messages),
@@ -327,6 +347,30 @@ export async function gateway(req: Request, res: Response) {
     const definite =
       e instanceof Fault && !(e instanceof Upstream && e.uncertain);
     await transaction(async (d) => {
+      if (
+        e instanceof Upstream &&
+        [
+          "AUTH_INVALID",
+          "ACCESS_DENIED",
+          "INTEGRITY_FAILURE",
+          "QUOTA_EXHAUSTED",
+          "MODEL_UNAVAILABLE",
+        ].includes(e.code)
+      ) {
+        await d.rows(
+          "insert into classified_outcomes(request,seller,model,outcome) values($1,$2,$3,$4)",
+          r.id,
+          q.seller,
+          q.snapshot.model,
+          e.code,
+        );
+        if (e.code === "INTEGRITY_FAILURE")
+          await d.rows(
+            "insert into integrity_incidents(offer,reason) values($1,$2)",
+            q.offer,
+            e.code,
+          );
+      }
       if (definite) await commit(d, q, r.id, "0");
       else if (mode === "allocation")
         await d.rows("update allocations set state='FROZEN' where id=$1", q.id);
@@ -354,20 +398,29 @@ export async function gateway(req: Request, res: Response) {
   const { input: i, output, actual, text } = usage;
   const response = {
     id: r.id,
-    object: "chat.completion",
-    model: body.model,
-    choices: [
-      {
-        index: 0,
-        finish_reason: usage.finish,
-        message: { role: "assistant", content: text },
-      },
-    ],
-    usage: {
-      prompt_tokens: i,
-      completion_tokens: output,
-      total_tokens: i + output,
-    },
+    ...(dataOperation
+      ? {
+          object: "service.result",
+          service: weather,
+          result: JSON.parse(text),
+          usage: { requests: 1 },
+        }
+      : {
+          object: "chat.completion",
+          model: body.model,
+          choices: [
+            {
+              index: 0,
+              finish_reason: usage.finish,
+              message: { role: "assistant", content: text },
+            },
+          ],
+          usage: {
+            prompt_tokens: i,
+            completion_tokens: output,
+            total_tokens: i + output,
+          },
+        }),
     exchange: {
       requestId: r.id,
       offerId: q.offer,
@@ -382,6 +435,12 @@ export async function gateway(req: Request, res: Response) {
   };
   await transaction(async (d) => {
     const a = await commit(d, q, r.id, actual);
+    await d.rows(
+      "insert into classified_outcomes(request,seller,model,outcome) values($1,$2,$3,'SUCCEEDED')",
+      r.id,
+      q.seller,
+      q.snapshot.model,
+    );
     await d.rows(
       "insert into usage_records values($1,$2,$3,$4)",
       r.id,
@@ -413,6 +472,12 @@ export async function gateway(req: Request, res: Response) {
       q.offer,
       Date.now() - start,
     );
+    if (mode === "x402" && Math.random() < 0.01)
+      await d.rows(
+        "update probe_consents set due=least(due,now()+interval '15 seconds') where credential=(select credential from supply_pools where id=$1) and model=$2 and revoked is null and remaining>0 and expires>now()",
+        q.pool,
+        q.snapshot.model,
+      );
     if (a) await enqueue(d, q, "RELEASE", { used: a.consumed, seq: a.seq });
     else {
       await journal(
