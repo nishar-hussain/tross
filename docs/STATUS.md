@@ -1,3 +1,5 @@
+> See the [22 December verification report](UNIVERSAL_VERIFICATION_STATUS.md) for the confirmed Testnet payment, payout and refund. The earlier milestone record follows.
+
 # Implementation evidence · 19 December 2026
 
 **Local demo working. Funded Testnet acceptance pending.** This report separates checks run on the Mac from planned release gates. No test USDC payment was sent during this run. The local payment simulator was selected by the user.
