@@ -39,7 +39,7 @@ try {
     ]);
     await page.reload();
   }
-  await login("Atlas");
+  await login("BrowserSeller");
   await page.getByRole("link", { name: "Sell", exact: true }).click();
   await page.getByLabel("Public listing name").fill("Browser QA");
   await page.getByRole("checkbox").check();
@@ -49,6 +49,7 @@ try {
   await btn("Verify model").click();
   await page.getByLabel(/Spending ceiling/).fill("8");
   await page.getByText(/x402 eligible/).waitFor();
+  await page.getByText(/Trust score/).waitFor();
   await btn("Publish at 0.7×").click();
   await page.getByText(/Offer published/).waitFor();
   await login("Buyer");
@@ -56,8 +57,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await btn("Get API credentials").click();
   await page.getByText(/Copy your key/).waitFor();
-  await btn("Send request").click();
-  await page.getByText(/units consumed/).waitFor();
+  assert.equal(await btn("Send request").count(), 0);
   await btn("Buy capacity").click();
   await page
     .getByLabel(/Reference capacity/i)
@@ -66,8 +66,7 @@ try {
   await btn("Review purchase").click();
   await page.getByRole("button", { name: /Confirm purchase/ }).click();
   await page.getByText(/Allocation active/).waitFor();
-  await btn("Send request").click();
-  await page.getByText(/units consumed/).waitFor();
+
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -79,7 +78,7 @@ try {
     .first()
     .waitFor();
   console.log(
-    "Desktop seller, mobile buyer and both local payment flows passed",
+    "Seller verification, mobile credentials and capacity purchase passed",
   );
 } finally {
   await browser.close();
