@@ -1,10 +1,21 @@
 import {
+  speech,
+  speechInput,
+  speechRate,
+  characters,
   weather,
   weatherCost,
   weatherInput,
   weatherResult,
   weatherFixture,
 } from "../shared/service.ts";
+import {
+  creditSummary,
+  subscriptionQuota,
+  speechCatalog,
+  synthesisPath,
+  validSpeechAudio,
+} from "./elevenlabs.ts";
 import https from "node:https";
 import { resolve4 } from "node:dns/promises";
 import { readFileSync } from "node:fs";
@@ -14,6 +25,14 @@ import { check, Fault, units } from "../shared/core.ts";
 export const sandbox = "controlled-demo";
 export const enabled = (p: string) =>
   p === sandbox ||
+  (p === "elevenlabs" &&
+    (!demo || env.LISTING_FIXTURES === "true") &&
+    env.ELEVENLABS_ENABLED === "true" &&
+    (env.WEB_ORIGIN?.startsWith("https://") ||
+      (env.NODE_ENV !== "production" &&
+        /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(
+          env.WEB_ORIGIN || "",
+        )))) ||
   (p === "openrouter" &&
     env.OPENROUTER_ENABLED === "true" &&
     env.WEB_ORIGIN?.startsWith("https://"));
@@ -68,9 +87,23 @@ export function failure(code: number, retry?: string) {
 async function call(
   p: string,
   key: string,
-  path: "/key" | "/models" | "/chat/completions" | `/weather?city=${string}`,
+  path:
+    | "/user/subscription"
+    | typeof synthesisPath
+    | "/key"
+    | "/models"
+    | "/chat/completions"
+    | `/weather?city=${string}`,
   body?: unknown,
 ): Promise<any> {
+  const audio = p === "elevenlabs";
+  check(
+    audio
+      ? ["/models", "/user/subscription", synthesisPath].includes(path)
+      : path !== synthesisPath && path !== "/user/subscription",
+    403,
+    "EGRESS_DENIED",
+  );
   check(!path.startsWith("/weather") || p === sandbox, 403, "EGRESS_DENIED");
   check(enabled(p), 403, "PROVIDER_DISABLED");
   const authorization = "Bearer " + key,
@@ -90,7 +123,8 @@ async function call(
       if (!r.ok) throw failure(r.status);
       return await r.json();
     }
-    const [ip] = await resolve4("openrouter.ai");
+    const host = audio ? "api.elevenlabs.io" : "openrouter.ai";
+    const [ip] = await resolve4(host);
     check(
       ip &&
         !/^(0|10|127|22[4-9]|23\d|24\d|25\d)\.|^(169\.254|172\.(1[6-9]|2\d|3[01])|192\.(0|168)|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|198\.(18|19))\./.test(
@@ -103,21 +137,92 @@ async function call(
       const req = https.request(
         {
           hostname: ip,
-          servername: "openrouter.ai",
+          servername: host,
           agent: false,
-          path: "/api/v1" + path,
+          path: (audio ? "/v1" : "/api/v1") + path,
           method: body ? "POST" : "GET",
           headers: {
-            host: "openrouter.ai",
-            authorization,
+            host,
+            ...(audio
+              ? {
+                  "xi-api-key": key,
+                  accept: body ? "audio/mpeg" : "application/json",
+                }
+              : { authorization }),
             "content-type": "application/json",
           },
           signal,
         },
         (res) => {
+          if (
+            audio &&
+            !body &&
+            (res.statusCode === 401 || res.statusCode === 403)
+          ) {
+            // Only read a bounded error code. Never forward upstream messages or key material.
+            let raw = "";
+            res.setEncoding("utf8");
+            res.on("error", reject);
+            res.on("data", (chunk: string) => {
+              if (raw.length + chunk.length > 8192) res.destroy(Error());
+              else raw += chunk;
+            });
+            res.on("end", () => {
+              let status = "";
+              try {
+                const detail = JSON.parse(raw)?.detail;
+                status = detail?.status || detail?.code;
+              } catch {}
+              if (
+                status === "missing_permissions" ||
+                status === "missing_permission"
+              ) {
+                reject(
+                  new Fault(
+                    422,
+                    path === "/models"
+                      ? "ELEVENLABS_MODELS_READ_REQUIRED"
+                      : "ELEVENLABS_USER_READ_REQUIRED",
+                  ),
+                );
+              } else
+                reject(
+                  new Fault(
+                    422,
+                    status === "invalid_api_key"
+                      ? "AUTH_INVALID"
+                      : "ACCESS_DENIED",
+                  ),
+                );
+            });
+            return;
+          }
           if (res.statusCode !== 200) {
             res.destroy();
             reject(failure(res.statusCode || 500, res.headers["retry-after"]));
+            return;
+          }
+          if (audio && body) {
+            const chunks: Buffer[] = [];
+            let length = 0;
+            res.on("error", reject);
+            res.on("data", (chunk: Buffer) => {
+              length += chunk.length;
+              if (length > 2_000_000)
+                res.destroy(new Upstream("INTEGRITY_FAILURE", true));
+              else chunks.push(chunk);
+            });
+            res.on("end", () => {
+              const bytes = Buffer.concat(chunks);
+              if (
+                !/^audio\/(mpeg|mp3)(;|$)/i.test(
+                  res.headers["content-type"] || "",
+                ) ||
+                !validSpeechAudio(bytes)
+              )
+                return reject(new Upstream("INTEGRITY_FAILURE", true));
+              resolve(bytes.toString("base64"));
+            });
             return;
           }
           let raw = "";
@@ -154,7 +259,15 @@ export type Descriptor = {
   output_rate: string;
   request_rate?: string;
 };
+export async function readSpeechCredits(key: string) {
+  return creditSummary(await call("elevenlabs", key, "/user/subscription"));
+}
 export async function inspect(p: string, key: string) {
+  if (p === "elevenlabs") {
+    const subscription = await call(p, key, "/user/subscription");
+    check(subscriptionQuota(subscription) > 0, 422, "QUOTA_EXHAUSTED");
+    return speechCatalog(subscription, await call(p, key, "/models"));
+  }
   const info = await call(p, key, "/key");
   if (p === sandbox)
     return {
@@ -218,6 +331,14 @@ export async function inspect(p: string, key: string) {
 export function paid(models: Descriptor[], model: string) {
   const m = models.find((m) => m.model === model);
   check(m, 422, "MODEL_NOT_AVAILABLE");
+  if (model === speech) {
+    check(
+      m.input_rate === String(speechRate * 1000000n) && m.output_rate === "0",
+      422,
+      "MODEL_PRICE_UNKNOWN",
+    );
+    return m;
+  }
   if (model === weather) {
     check(
       env.ENABLE_GENERIC_ADAPTERS === "true" && m.request_rate === weatherCost,
@@ -240,6 +361,22 @@ export async function chatCall(
   messages: any[],
   max: number,
 ) {
+  if (p === "elevenlabs" || m.model === speech) {
+    check(p === "elevenlabs" && m.model === speech, 422, "INVALID_OPERATION");
+    const { input: text } = speechInput.parse({ input: messages[0].content });
+    const input = characters(text);
+    const audio = await call(p, key, synthesisPath, {
+      text,
+      model_id: "eleven_multilingual_v2",
+    });
+    return {
+      text: audio,
+      input,
+      output: 0,
+      actual: String(units(m, input, 0)),
+      finish: "stop",
+    };
+  }
   if (m.model === weather) {
     check(
       p === sandbox && env.ENABLE_GENERIC_ADAPTERS === "true",
