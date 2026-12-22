@@ -1,3 +1,10 @@
+import {
+  weather,
+  weatherCost,
+  weatherInput,
+  weatherResult,
+  weatherFixture,
+} from "../shared/service.ts";
 import https from "node:https";
 import { resolve4 } from "node:dns/promises";
 import { readFileSync } from "node:fs";
@@ -61,9 +68,10 @@ export function failure(code: number, retry?: string) {
 async function call(
   p: string,
   key: string,
-  path: "/key" | "/models" | "/chat/completions",
+  path: "/key" | "/models" | "/chat/completions" | `/weather?city=${string}`,
   body?: unknown,
 ): Promise<any> {
+  check(!path.startsWith("/weather") || p === sandbox, 403, "EGRESS_DENIED");
   check(enabled(p), 403, "PROVIDER_DISABLED");
   const authorization = "Bearer " + key,
     signal = AbortSignal.timeout(15000);
@@ -117,7 +125,11 @@ async function call(
           res.on("error", reject);
           res.on("data", (s) => {
             raw += s;
-            if (raw.length > 8e6) res.destroy(Error());
+            if (
+              Buffer.byteLength(raw) >
+              (path === "/models" ? 8e6 : path === "/key" ? 65536 : 262144)
+            )
+              res.destroy(Error());
           });
           res.on("end", () => {
             try {
@@ -140,6 +152,7 @@ export type Descriptor = {
   model: string;
   input_rate: string;
   output_rate: string;
+  request_rate?: string;
 };
 export async function inspect(p: string, key: string) {
   const info = await call(p, key, "/key");
@@ -205,6 +218,14 @@ export async function inspect(p: string, key: string) {
 export function paid(models: Descriptor[], model: string) {
   const m = models.find((m) => m.model === model);
   check(m, 422, "MODEL_NOT_AVAILABLE");
+  if (model === weather) {
+    check(
+      env.ENABLE_GENERIC_ADAPTERS === "true" && m.request_rate === weatherCost,
+      422,
+      "UNKNOWN_PRICE",
+    );
+    return m;
+  }
   check(
     BigInt(m.input_rate) > 0n && BigInt(m.output_rate) > 0n,
     422,
@@ -219,6 +240,30 @@ export async function chatCall(
   messages: any[],
   max: number,
 ) {
+  if (m.model === weather) {
+    check(
+      p === sandbox && env.ENABLE_GENERIC_ADAPTERS === "true",
+      403,
+      "PROVIDER_DISABLED",
+    );
+    const city = weatherInput.shape.city.parse(messages[0].content);
+    const response = weatherResult.safeParse(
+      await call(p, key, `/weather?city=${encodeURIComponent(city)}`),
+    );
+    if (
+      !response.success ||
+      response.data.city !== city ||
+      response.data.celsius !== weatherFixture[city]
+    )
+      throw new Upstream("INTEGRITY_FAILURE", true);
+    return {
+      text: JSON.stringify(response.data),
+      input: 0,
+      output: 0,
+      actual: weatherCost,
+      finish: "stop",
+    };
+  }
   const r = await call(p, key, "/chat/completions", {
     model: m.model,
     messages,
