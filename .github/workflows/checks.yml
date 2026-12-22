@@ -1,6 +1,22 @@
 name: Exchange checks
 on: [push, pull_request]
 jobs:
+  speech:
+    strategy:
+      matrix:
+        plan: [free, starter]
+    env:
+      SPEECH_TEST_PLAN: ${{ matrix.plan }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10.33.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm local:setup
+      - run: LISTING_FIXTURES=true pnpm exec tsx scripts/speech-integration.ts
   verify:
     runs-on: ubuntu-latest
     steps:
