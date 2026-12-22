@@ -270,6 +270,7 @@ function Meter({ remaining, total }: { remaining: string; total: string }) {
 export default function Exchange({ page }: { page: string }) {
   const [data, D] = useState<any>({ offers: [], models: [] }),
     [busy, B] = useState(false),
+    [walletStep, setWalletStep] = useState(""),
     [notice, N] = useState(""),
     [menu, M] = useState(false),
     [secret, S] = useState(""),
@@ -409,6 +410,7 @@ export default function Exchange({ page }: { page: string }) {
     } catch (e: any) {
       N(e.message || "Check wallet and try again");
     } finally {
+      setWalletStep("");
       B(false);
     }
   }
@@ -477,11 +479,19 @@ export default function Exchange({ page }: { page: string }) {
   async function wallet(scope = "auth") {
     M(false);
     walletDialog.current?.close();
+    setWalletStep("Opening wallet picker…");
     const kit = await import("./wallet");
+    setWalletStep("Choose a wallet and approve account access.");
     const wallet = await kit.chooseWallet();
+    setWalletStep("Requesting a Stellar Testnet challenge…");
     const { xdr } = await api(scope + "/challenge", { wallet });
+    setWalletStep(
+      "Open your wallet and sign the Testnet challenge. No payment is required.",
+    );
     const signedTxXdr = await kit.signTransaction(xdr, wallet);
+    setWalletStep("Verifying wallet signature…");
     await api(scope + "/verify", { wallet, xdr: signedTxXdr });
+    setWalletStep("Loading your account…");
     S("");
     P("");
     E("New key");
@@ -859,7 +869,11 @@ export default function Exchange({ page }: { page: string }) {
           </nav>
           <button className="wallet" disabled={busy} onClick={openWallet}>
             <Wallet />
-            {user ? short(user.wallet) : "Connect wallet"}
+            {walletStep
+              ? "Connecting…"
+              : user
+                ? short(user.wallet)
+                : "Connect wallet"}
           </button>
           <dialog
             className="wallet-dialog"
@@ -1003,7 +1017,7 @@ export default function Exchange({ page }: { page: string }) {
       <fieldset disabled={busy}>
         {busy && (
           <div className="progress" role="status">
-            Processing…
+            {walletStep || "Processing…"}
           </div>
         )}
         {page === "Swap" ? (
