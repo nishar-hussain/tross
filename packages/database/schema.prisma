@@ -44,24 +44,25 @@ model api_keys {
 }
 
 model api_requests {
-  id               String             @id @db.Uuid
-  buyer            String?            @db.Uuid
-  key              String?            @db.Uuid
-  idem             String?
-  digest           String?
-  quote            String?            @db.Uuid
-  state            String?
-  payment          String?
-  created          DateTime?          @default(now()) @db.Timestamptz(6)
-  claimed_at       DateTime?          @db.Timestamptz(6)
-  delivered_at     DateTime?          @db.Timestamptz(6)
-  response_digest  String?
-  users            users?             @relation(fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  api_keys         api_keys?          @relation(fields: [key], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  quotes           quotes?            @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  request_attempts request_attempts[]
-  response_cache   response_cache?
-  usage_records    usage_records?
+  id                  String               @id @db.Uuid
+  buyer               String?              @db.Uuid
+  key                 String?              @db.Uuid
+  idem                String?
+  digest              String?
+  quote               String?              @db.Uuid
+  state               String?
+  payment             String?
+  created             DateTime?            @default(now()) @db.Timestamptz(6)
+  claimed_at          DateTime?            @db.Timestamptz(6)
+  delivered_at        DateTime?            @db.Timestamptz(6)
+  response_digest     String?
+  users               users?               @relation(fields: [buyer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  api_keys            api_keys?            @relation(fields: [key], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes              quotes?              @relation(fields: [quote], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  classified_outcomes classified_outcomes?
+  request_attempts    request_attempts[]
+  response_cache      response_cache?
+  usage_records       usage_records?
 
   @@unique([key, idem])
   @@index([buyer, created(sort: Desc)], map: "request_history")
@@ -113,24 +114,26 @@ model controls {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model credentials {
-  id                    String                  @id @db.Uuid
-  owner                 String?                 @db.Uuid
-  secret                String?
-  identity              String?                 @unique
-  status                String?                 @default("PENDING")
-  quota                 Decimal?                @db.Decimal(38, 0)
-  provider              String?
-  revision              Int?                    @default(0)
-  permission            String?                 @default("PENDING_REVIEW")
-  domain_ref            String?
-  checked_at            DateTime?               @db.Timestamptz(6)
-  next_check            DateTime?               @db.Timestamptz(6)
-  reason                String?
-  authorization_reviews authorization_reviews[]
-  users                 users?                  @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  providers             providers?              @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  supply_pools          supply_pools?
-  verification_runs     verification_runs[]
+  id                     String                   @id @db.Uuid
+  owner                  String?                  @db.Uuid
+  secret                 String?
+  identity               String?                  @unique
+  status                 String?                  @default("PENDING")
+  quota                  Decimal?                 @db.Decimal(38, 0)
+  provider               String?
+  revision               Int?                     @default(0)
+  permission             String?                  @default("PENDING_REVIEW")
+  domain_ref             String?
+  checked_at             DateTime?                @db.Timestamptz(6)
+  next_check             DateTime?                @db.Timestamptz(6)
+  reason                 String?
+  authorization_reviews  authorization_reviews[]
+  users                  users?                   @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  providers              providers?               @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  probe_consents         probe_consents[]
+  supply_pools           supply_pools?
+  verification_runs      verification_runs[]
+  verification_snapshots verification_snapshots[]
 
   @@unique([provider, domain_ref], map: "domain_once", where: raw("(status <> 'REVOKED'::text)"))
 }
@@ -215,36 +218,38 @@ model offer_health {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model offers {
-  listing_intent String?
-  listing_tx String? @unique(map: "listing_transaction")
-  sign_until DateTime? @db.Timestamptz(6)
-  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  owner             String?             @db.Uuid
-  pool              String?             @db.Uuid
-  model             String?
-  label             String?
-  bps               Int?
-  live              Boolean?
-  bulk              Boolean?
-  minimum           Decimal?            @db.Decimal(38, 0)
-  cap               Decimal?            @db.Decimal(38, 0)
-  expires           DateTime?           @db.Timestamptz(6)
-  status            String?             @default("ACTIVE")
-  created           DateTime?           @default(now()) @db.Timestamptz(6)
-  version           Int?                @default(1)
-  revision          Int?
-  reason            String?
-  inventory_holds   inventory_holds[]
-  offer_daily_usage offer_daily_usage[]
-  offer_health      offer_health?
-  models            models?             @relation(fields: [model], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users             users?              @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  supply_pools      supply_pools?       @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  quotes            quotes[]
-  request_attempts  request_attempts[]
+  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner               String?               @db.Uuid
+  pool                String?               @db.Uuid
+  model               String?
+  label               String?
+  bps                 Int?
+  live                Boolean?
+  bulk                Boolean?
+  minimum             Decimal?              @db.Decimal(38, 0)
+  cap                 Decimal?              @db.Decimal(38, 0)
+  expires             DateTime?             @db.Timestamptz(6)
+  status              String?               @default("ACTIVE")
+  created             DateTime?             @default(now()) @db.Timestamptz(6)
+  version             Int?                  @default(1)
+  revision            Int?
+  reason              String?
+  listing_intent      String?
+  listing_tx          String?               @unique(map: "listing_transaction")
+  sign_until          DateTime?             @db.Timestamptz(6)
+  integrity_incidents integrity_incidents[]
+  inventory_holds     inventory_holds[]
+  offer_daily_usage   offer_daily_usage[]
+  offer_health        offer_health?
+  models              models?               @relation(fields: [model], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users               users?                @relation(fields: [owner], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supply_pools        supply_pools?         @relation(fields: [pool], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quotes              quotes[]
+  request_attempts    request_attempts[]
 
   @@unique([pool, model], map: "one_listing", where: raw("((revision IS NOT NULL) AND (status <> 'ARCHIVED'::text))"))
   @@index([model, status, bps], map: "market")
+  @@index([sign_until], map: "pending_listings", where: raw("(status = 'SUBMITTED'::text)"))
 }
 
 model outbox_jobs {
@@ -310,12 +315,15 @@ model provider_models {
 }
 
 model providers {
-  id              String            @id
-  enabled         Boolean?          @default(true)
-  policy_version  Int?              @default(1)
-  registry_config Json?
-  credentials     credentials[]
-  provider_models provider_models[]
+  id                       String                     @id
+  enabled                  Boolean?                   @default(true)
+  policy_version           Int?                       @default(1)
+  registry_config          Json?
+  config_version           Int                        @default(1)
+  config_proposals         config_proposals[]
+  credentials              credentials[]
+  provider_config_versions provider_config_versions[]
+  provider_models          provider_models[]
 }
 
 model quotes {
@@ -435,35 +443,47 @@ model usage_records {
 }
 
 model users {
-  id                          String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  wallet                      String                  @unique
-  seller                      Boolean?                @default(false)
-  payout                      String?
-  allocations                 allocations[]
-  api_keys                    api_keys[]
-  api_requests                api_requests[]
-  authorization_reviews       authorization_reviews[]
-  credentials                 credentials[]
-  offers                      offers[]
-  payment_wallets             payment_wallets[]
-  quotes_quotes_buyerTousers  quotes[]                @relation("quotes_buyerTousers")
-  quotes_quotes_sellerTousers quotes[]                @relation("quotes_sellerTousers")
-  route_profiles              route_profiles[]
-  sessions                    sessions[]
-  supply_pools                supply_pools[]
+  id                                                         String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet                                                     String                     @unique
+  seller                                                     Boolean?                   @default(false)
+  payout                                                     String?
+  allocations                                                allocations[]
+  api_keys                                                   api_keys[]
+  api_requests                                               api_requests[]
+  authorization_reviews                                      authorization_reviews[]
+  classified_outcomes                                        classified_outcomes[]
+  config_proposals_config_proposals_proposerTousers          config_proposals[]         @relation("config_proposals_proposerTousers")
+  config_proposals_config_proposals_reviewerTousers          config_proposals[]         @relation("config_proposals_reviewerTousers")
+  credentials                                                credentials[]
+  integrity_incidents                                        integrity_incidents[]
+  offers                                                     offers[]
+  payment_wallets                                            payment_wallets[]
+  provider_config_versions                                   provider_config_versions[]
+  provider_submissions_provider_submissions_requesterTousers provider_submissions[]     @relation("provider_submissions_requesterTousers")
+  provider_submissions_provider_submissions_reviewerTousers  provider_submissions[]     @relation("provider_submissions_reviewerTousers")
+  quotes_quotes_buyerTousers                                 quotes[]                   @relation("quotes_buyerTousers")
+  quotes_quotes_sellerTousers                                quotes[]                   @relation("quotes_sellerTousers")
+  route_profiles                                             route_profiles[]
+  sessions                                                   sessions[]
+  supply_pools                                               supply_pools[]
 }
 
 model authorization_reviews {
-  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  credential     String?      @db.Uuid
-  reviewer       String?      @db.Uuid
-  decision       String?
-  evidence_ref   String?
-  policy_version Int?
-  created        DateTime?    @default(now()) @db.Timestamptz(6)
-  expires        DateTime?    @db.Timestamptz(6)
-  credentials    credentials? @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users          users?       @relation(fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  credential        String?      @db.Uuid
+  reviewer          String?      @db.Uuid
+  decision          String?
+  evidence_ref      String?
+  policy_version    Int?
+  created           DateTime?    @default(now()) @db.Timestamptz(6)
+  expires           DateTime?    @db.Timestamptz(6)
+  model             String?
+  revision          Int?
+  funding_exception Boolean?     @default(false)
+  control_ref       String?
+  config_version    Int?
+  credentials       credentials? @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users             users?       @relation(fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 model verification_evidence {
@@ -476,16 +496,148 @@ model verification_evidence {
 }
 
 model verification_runs {
-  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  credential            String?                @db.Uuid
-  revision              Int?
-  model                 String?
-  status                String?
-  created               DateTime?              @default(now()) @db.Timestamptz(6)
-  finished              DateTime?              @db.Timestamptz(6)
-  reason                String?
-  verification_evidence verification_evidence?
-  credentials           credentials?           @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  credential             String?                 @db.Uuid
+  revision               Int?
+  model                  String?
+  status                 String?
+  created                DateTime?               @default(now()) @db.Timestamptz(6)
+  finished               DateTime?               @db.Timestamptz(6)
+  reason                 String?
+  config_version         Int?
+  policy_version         Int?
+  idem                   String?
+  lease_until            DateTime?               @db.Timestamptz(6)
+  dispatched             DateTime?               @db.Timestamptz(6)
+  charged                Decimal?                @db.Decimal(38, 0)
+  budget                 Decimal?                @db.Decimal(38, 0)
+  automatic              Boolean?                @default(false)
+  consent_until          DateTime?               @db.Timestamptz(6)
+  consent_id             String?                 @db.Uuid
+  monitor                Decimal?                @default(0) @db.Decimal(38, 0)
+  inline_only            Boolean?                @default(false)
+  verification_evidence  verification_evidence?
+  probe_consents         probe_consents?         @relation(fields: [consent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  credentials            credentials?            @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  verification_snapshots verification_snapshots?
 
+  @@unique([credential, revision], map: "active_probe", where: raw("((status = ANY (ARRAY['QUEUED'::text, 'PROBING'::text])) AND (config_version IS NOT NULL))"))
+  @@unique([credential, idem], map: "run_idem")
   @@index([credential, model, created(sort: Desc)], map: "verification_recent")
+}
+
+model classified_outcomes {
+  request      String       @id @db.Uuid
+  seller       String?      @db.Uuid
+  model        String
+  outcome      String
+  created      DateTime?    @default(now()) @db.Timestamptz(6)
+  api_requests api_requests @relation(fields: [request], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users        users?       @relation(fields: [seller], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([seller, model, created(sort: Desc)], map: "recent_outcomes")
+}
+
+model integrity_incidents {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  offer      String?   @db.Uuid
+  reason     String
+  created    DateTime? @default(now()) @db.Timestamptz(6)
+  reviewer   String?   @db.Uuid
+  resolution String?
+  resolved   DateTime? @db.Timestamptz(6)
+  offers     offers?   @relation(fields: [offer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users?    @relation(fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([offer], map: "unresolved_incidents", where: raw("(resolved IS NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model probe_consents {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  credential        String              @db.Uuid
+  revision          Int
+  model             String
+  config_version    Int
+  policy_version    Int
+  per_check         Decimal             @db.Decimal(38, 0)
+  remaining         Decimal             @db.Decimal(38, 0)
+  expires           DateTime            @db.Timestamptz(6)
+  revoked           DateTime?           @db.Timestamptz(6)
+  due               DateTime            @db.Timestamptz(6)
+  credentials       credentials         @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  verification_runs verification_runs[]
+
+  @@unique([credential, model], map: "one_monitor", where: raw("(revoked IS NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model provider_config_versions {
+  provider     String
+  version      Int
+  origin       String
+  capabilities Json
+  reviewer     String?   @db.Uuid
+  evidence_ref String?
+  created      DateTime? @default(now()) @db.Timestamptz(6)
+  providers    providers @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users        users?    @relation(fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([provider, version])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model provider_submissions {
+  id                                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requester                                   String    @db.Uuid
+  name                                        String
+  category                                    String
+  docs                                        String
+  pricing                                     String
+  status                                      String    @default("PENDING")
+  reviewer                                    String?   @db.Uuid
+  reason                                      String?
+  created                                     DateTime? @default(now()) @db.Timestamptz(6)
+  reviewed                                    DateTime? @db.Timestamptz(6)
+  artifact                                    String?
+  candidates                                  Json?
+  permission_ref                              String?
+  meter                                       String?
+  users_provider_submissions_requesterTousers users     @relation("provider_submissions_requesterTousers", fields: [requester], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_provider_submissions_reviewerTousers  users?    @relation("provider_submissions_reviewerTousers", fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([requester, docs])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model verification_snapshots {
+  run               String            @id @db.Uuid
+  credential        String            @db.Uuid
+  revision          Int
+  model             String
+  grade             String
+  checks            Json
+  score             Int?
+  created           DateTime          @default(now()) @db.Timestamptz(6)
+  expires           DateTime          @db.Timestamptz(6)
+  credentials       credentials       @relation(fields: [credential], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  verification_runs verification_runs @relation(fields: [run], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([credential, revision, model, created(sort: Desc)], map: "verification_snapshots_current")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model config_proposals {
+  id                                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider                               String
+  base_version                           Int
+  proposer                               String    @db.Uuid
+  reviewer                               String?   @db.Uuid
+  max_probe                              Int
+  evidence_ref                           String
+  created                                DateTime? @default(now()) @db.Timestamptz(6)
+  approved                               DateTime? @db.Timestamptz(6)
+  users_config_proposals_proposerTousers users     @relation("config_proposals_proposerTousers", fields: [proposer], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  providers                              providers @relation(fields: [provider], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_config_proposals_reviewerTousers users?    @relation("config_proposals_reviewerTousers", fields: [reviewer], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }

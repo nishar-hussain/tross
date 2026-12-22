@@ -11,6 +11,10 @@ await pool.query(
       "utf8",
     ) +
     readFileSync(
+      new URL("./migrations/20261222_trust/migration.sql", import.meta.url),
+      "utf8",
+    ) +
+    readFileSync(
       new URL("./migrations/20261221_listings/migration.sql", import.meta.url),
       "utf8",
     ) +
