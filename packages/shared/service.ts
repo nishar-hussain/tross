@@ -12,3 +12,23 @@ export const weatherResult = z.strictObject({
 });
 export const weatherCost = "10000";
 export const weatherFixture = { Mumbai: 29, Jakarta: 30, "Kuala Lumpur": 28 };
+
+// Fixed Multilingual v2 reference price of USD 0.08 per thousand characters.
+export const speech = "elevenlabs/eleven_multilingual_v2";
+export const speechPath = "/v1/audio/speech";
+export const speechVoice = "JBFqnCBsd6RMkjVDRZzb";
+export const speechRate = 800n;
+export const characters = (text: string) => Array.from(text).length;
+export const speechInput = z.strictObject({
+  input: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine(
+      (s) =>
+        s.trim().length > 0 &&
+        !/[\ud800-\udfff]/u.test(s) &&
+        characters(s) <= 500 &&
+        !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(s),
+    ),
+});
