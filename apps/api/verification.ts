@@ -1,3 +1,7 @@
+import { weather } from "../../packages/shared/service.ts";
+import { trust } from "./trust.ts";
+import { units } from "../../packages/shared/core.ts";
+import { estimate } from "../../packages/providers/index.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db, transaction, env } from "../../packages/database/index.ts";
@@ -45,10 +49,12 @@ export async function draft(owner: string, body: any, replace?: string) {
     403,
     "PROVIDER_DISABLED",
   );
-  const identity = fingerprint(secret);
+  const identity = fingerprint(provider + ":" + secret);
   const old = await db.one(
-    "select id,owner,status from credentials where identity=$1",
+    "select id,owner,status from credentials where identity in ($1,$2) and provider=$3",
     identity,
+    fingerprint(secret),
+    provider,
   );
   check(
     !old || (old.owner === owner && old.status === "VERIFIED"),
@@ -106,6 +112,9 @@ export async function draft(owner: string, body: any, replace?: string) {
     return {
       id,
       provider,
+      revision: (
+        await db.one("select revision from credentials where id=$1", id)
+      ).revision,
       models: meta.models,
       allowance: meta.remaining,
       balance: meta.balance,
@@ -149,36 +158,82 @@ export async function draft(owner: string, body: any, replace?: string) {
   return {
     id,
     provider,
+    revision: (await db.one("select revision from credentials where id=$1", id))
+      .revision,
     models: meta.models,
     allowance: meta.remaining,
     balance: meta.balance,
     maximum: cap(provider, meta.remaining),
   };
 }
-export async function evidence(owner: string, id: string, model?: string) {
+export async function evidence(
+  owner: string,
+  id: string,
+  model?: string,
+  runId?: string,
+) {
   const row = await db.one(
-    `select r.status,r.reason,r.model,e.details,e.observed,e.expires,c.provider,c.permission,c.status credential,c.quota,
+    `select r.id run_id,r.charged,r.budget,r.status,r.reason,r.model,r.config_version=pr.config_version and r.policy_version=pr.policy_version as current_config,c.checked_at,c.revision,c.id,c.owner,pr.config_version,pr.policy_version,e.details,e.observed,e.expires,vs.expires snapshot_expires,vs.grade,vs.score,vs.checks,c.provider,c.permission,c.status credential,c.quota,
  (c.provider='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.expires>now() and a.decision='APPROVED' and a.policy_version=pr.policy_version)) authorized
- from credentials c join providers pr on pr.id=c.provider and pr.enabled join verification_runs r on r.credential=c.id and r.revision=c.revision left join verification_evidence e on e.run=r.id where c.id=$1 and c.owner=$2 and ($3::text is null or r.model=$3) order by r.created desc limit 1`,
+ from credentials c join providers pr on pr.id=c.provider and pr.enabled join verification_runs r on r.credential=c.id and r.revision=c.revision left join verification_evidence e on e.run=r.id left join verification_snapshots vs on vs.run=r.id where c.id=$1 and c.owner=$2 and ($3::text is null or r.model=$3) and ($4::uuid is null or r.id=$4) order by r.created desc limit 1`,
     uuid.parse(id),
     owner,
     model,
+    runId && uuid.parse(runId),
   );
   check(row, 404, "VERIFY_FIRST");
+  const assessment = await trust(db, row, row.model);
+  const blocked = await db.one(
+    "select 1 from offers o join supply_pools p on p.id=o.pool left join offer_health h on h.offer=o.id where p.credential=$1 and o.model=$2 and o.status<>'ARCHIVED' and (o.reason is not null or h.blocked>now() or exists(select 1 from integrity_incidents i where i.offer=o.id and i.resolved is null))",
+    id,
+    row.model,
+  );
   const valid =
+    !blocked &&
+    row.current_config &&
+    enabled(row.provider) &&
+    row.checked_at > new Date(Date.now() - 300000) &&
     row.status === "VERIFIED" &&
     row.expires > new Date() &&
+    row.snapshot_expires > new Date() &&
+    row.grade &&
     row.credential === "VERIFIED" &&
     BigInt(row.quota) > 0n;
-  const x402 = valid && row.permission === "APPROVED" && row.authorized;
+  const x402 = Boolean(
+    valid &&
+    row.permission === "APPROVED" &&
+    assessment.authorized &&
+    row.grade === assessment.grade &&
+    row.checks?.authorization === "PASS" &&
+    (row.provider === sandbox || row.checks.review === assessment.review),
+  );
   return {
     ...row,
+    expires:
+      row.snapshot_expires && row.expires
+        ? new Date(Math.min(+row.snapshot_expires, +row.expires))
+        : null,
+    authorized: assessment.authorized,
+    grade: x402
+      ? assessment.grade
+      : row.status === "FAILED"
+        ? "REJECTED"
+        : row.status === "VERIFIED" && !valid
+          ? "SUSPENDED"
+          : "PENDING",
+    score: x402 ? assessment.score : null,
     eligibility: {
       x402,
-      bulk: x402 && row.provider === sandbox,
+      bulk: x402 && row.provider === sandbox && row.model !== weather,
       reasons: [
         ...(!valid ? [row.reason || "VERIFICATION_STALE"] : []),
-        ...(!x402 && valid ? ["PERMISSION_REQUIRED"] : []),
+        ...(!x402 && valid
+          ? [
+              assessment.authorized
+                ? "REVERIFY_REQUIRED"
+                : "PERMISSION_REQUIRED",
+            ]
+          : []),
         ...(row.provider !== sandbox
           ? ["BALANCE_UNKNOWN", "BULK_CAPACITY_UNVERIFIED"]
           : []),
@@ -191,32 +246,91 @@ export async function verifyModel(
   id: string,
   body: any,
   recovery = false,
+  idem = randomUUID() as string,
 ) {
-  const { model } = z
-    .strictObject({ model: modelId, consent: z.literal(true) })
+  const {
+    model,
+    budget,
+    monitor,
+    expectedCredentialRevision,
+    async: queued,
+  } = z
+    .strictObject({
+      model: modelId,
+      consent: z.literal(true),
+      budget: atomic.optional(),
+      monitor: z
+        .string()
+        .regex(/^(0|[1-9]\d{0,8})$/)
+        .default("0"),
+      expectedCredentialRevision: z.int().positive().optional(),
+      async: z.boolean().default(false),
+    })
     .parse(body);
-  const { c, run } = await transaction(async (d) => {
+  const { c, run, replay } = await transaction(async (d) => {
+    uuid.parse(id);
+    await d.one("select id from users where id=$1 for update", owner);
+    const outstanding = await d.one(
+      "select reserved+held n from supply_pools where credential=$1 and owner=$2 for update",
+      id,
+      owner,
+    );
     const c = await d.one(
-      "select c.* from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.id=$1 and c.owner=$2 and c.status='VERIFIED' for update of c",
+      "select c.*,pr.config_version,pr.policy_version from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.id=$1 and c.owner=$2 and c.status='VERIFIED' for update of c",
       uuid.parse(id),
       owner,
     );
     check(c, 404, "INVALID_PROVIDER_KEY");
-    const outstanding = await d.one(
-      "select reserved+held n from supply_pools where credential=$1 for update",
-      id,
+    check(
+      enabled(c.provider) &&
+        (!expectedCredentialRevision ||
+          c.revision === expectedCredentialRevision),
+      409,
+      "REVISION_CHANGED",
     );
+    check(
+      c.provider === sandbox ||
+        (budget && expectedCredentialRevision && queued),
+      422,
+      "PROBE_CONSENT_REQUIRED",
+    );
+    const prior = await d.one(
+      "select * from verification_runs where credential=$1 and idem=$2",
+      id,
+      z.string().min(1).max(160).parse(idem),
+    );
+    if (prior) {
+      check(
+        prior.revision === c.revision &&
+          prior.model === model &&
+          prior.monitor === monitor &&
+          prior.budget === (budget || "100000"),
+        409,
+        "PAYLOAD_CHANGED",
+      );
+      return { c, run: prior, replay: true };
+    }
+    const attempts = await d.one(
+      "select count(*)::int n from verification_runs r join credentials x on x.id=r.credential where x.owner=$1 and not r.automatic and r.created>now()-interval '10 minutes'",
+      owner,
+    );
+    check(recovery || attempts.n < 5, 429, "PROBE_BUDGET_EXCEEDED");
     check(
       !outstanding || BigInt(outstanding.n) === 0n,
       409,
       "OBLIGATIONS_ACTIVE",
     );
     const recent = await d.one(
-      "select status,model from verification_runs where credential=$1 and revision=$2 and (created>now()-interval '10 seconds' or (status='PROBING' and created>now()-interval '1 minute')) order by created desc limit 1",
+      "select status,model from verification_runs where credential=$1 and revision=$2 and (created>now()-interval '10 seconds' or status in ('QUEUED','PROBING')) order by created desc limit 1",
       id,
       c.revision,
     );
-    if (!recovery && recent?.status === "VERIFIED" && recent.model === model)
+    if (
+      !queued &&
+      !recovery &&
+      recent?.status === "VERIFIED" &&
+      recent.model === model
+    )
       return { c, run: null };
     check(!recent, 429, "PROBE_COOLDOWN");
     check(
@@ -229,28 +343,157 @@ export async function verifyModel(
       429,
       "COOLDOWN",
     );
-    return {
-      c,
-      run: await d.one(
-        "insert into verification_runs(credential,revision,model,status) values($1,$2,$3,'PROBING') returning id",
+    let permission;
+    if (recovery) {
+      permission = await d.one(
+        "select * from probe_consents where credential=$1 and model=$2 and revision=$3 and config_version=$4 and policy_version=$5 and revoked is null and expires>now() and remaining>0 for update",
+        id,
+        model,
+        c.revision,
+        c.config_version,
+        c.policy_version,
+      );
+      check(permission, 409, "MONITORING_DISABLED");
+    } else {
+      await d.rows(
+        "update probe_consents set revoked=now() where credential=$1 and model=$2 and revoked is null",
+        id,
+        model,
+      );
+      permission = await d.one(
+        "insert into probe_consents(credential,revision,model,config_version,policy_version,per_check,remaining,expires,due) values($1,$2,$3,$4,$5,$6,$7,now()+interval '24 hours',now()+make_interval(secs=>$8)) returning id",
         id,
         c.revision,
         model,
+        c.config_version,
+        c.policy_version,
+        budget || "100000",
+        monitor,
+        Math.floor(Math.min(ttl, 900) * 0.75),
+      );
+    }
+    return {
+      c,
+      run: await d.one(
+        "insert into verification_runs(credential,revision,model,status,config_version,policy_version,idem,budget,automatic,consent_until,consent_id,monitor,inline_only) values($1,$2,$3,'QUEUED',$4,$5,$6,$7,$8,now()+interval '5 minutes',$9,$10,$11) returning *",
+        id,
+        c.revision,
+        model,
+        c.config_version,
+        c.policy_version,
+        idem,
+        budget || "100000",
+        recovery,
+        permission.id,
+        monitor,
+        !queued,
       ),
     };
   });
   if (!run) return evidence(owner, id, model);
+  if (queued)
+    return {
+      run_id: run.id,
+      state: run.status,
+      poll: "seller/credentials/" + id + "/verification?run=" + run.id,
+    };
+  if (!replay) await processProbe(run.id);
+  return evidence(owner, id, model, run.id);
+}
+export async function processProbe(target?: string) {
+  const run = await db.one(
+    `update verification_runs set status='PROBING',lease_until=now()+interval '2 minutes' where id=(select id from verification_runs where status='QUEUED' and (($1::uuid is null and not inline_only) or id=$1) order by created limit 1 for update skip locked) returning *`,
+    target,
+  );
+  if (!run) return;
+  const { credential: id, model } = run;
+  const c = await db.one(
+    `select c.*,pr.config_version,pr.policy_version,v.capabilities from credentials c join providers pr on pr.id=c.provider and pr.enabled join provider_config_versions v on v.provider=pr.id and v.version=pr.config_version where c.id=$1 and c.revision=$2 and pr.config_version=$3 and pr.policy_version=$4 and c.status='VERIFIED'`,
+    id,
+    run.revision,
+    run.config_version,
+    run.policy_version,
+  );
+  if (!c || run.consent_until <= new Date()) {
+    await db.rows(
+      "update verification_runs set status='FAILED',reason='VERIFICATION_STALE',finished=now() where id=$1",
+      run.id,
+    );
+    return;
+  }
   try {
     const key = reveal(c),
       meta = await inspect(c.provider, key),
       m = paid(meta.models, model);
     check(BigInt(meta.remaining) > 0n, 422, "QUOTA_EXHAUSTED");
-    await chatCall(
-      c.provider,
-      key,
-      m,
-      [{ role: "user", content: "Reply OK" }],
-      16,
+    const prompt = [
+      {
+        role: "user",
+        content:
+          model === weather
+            ? ["Mumbai", "Jakarta", "Kuala Lumpur"][
+                Math.floor(Math.random() * 3)
+              ]
+            : ["Reply OK", "Say hello", "Reply with yes"][
+                Math.floor(Math.random() * 3)
+              ],
+      },
+    ];
+    const bound = units(m, estimate(prompt), 16);
+    check(
+      bound <= BigInt(run.budget) &&
+        bound <= BigInt(c.capabilities.maxProbeAtomic || 100000) &&
+        bound <= BigInt(meta.remaining),
+      422,
+      "PROBE_BUDGET_EXCEEDED",
+    );
+    await transaction(async (d) => {
+      check(
+        await d.one(
+          "select id from providers where id=$1 and enabled and config_version=$2 and policy_version=$3 for share",
+          c.provider,
+          c.config_version,
+          c.policy_version,
+        ),
+        409,
+        "VERIFICATION_STALE",
+      );
+      check(
+        await d.one(
+          "update probe_consents set remaining=remaining-$2 where id=$1 and remaining>=$2 and per_check>=$3 and revoked is null and expires>now() returning id",
+          run.consent_id,
+          run.automatic ? String(bound) : "0",
+          String(bound),
+        ),
+        422,
+        "PROBE_BUDGET_EXCEEDED",
+      );
+      check(
+        await d.one(
+          "update verification_runs r set dispatched=now() from credentials c where r.id=$1 and c.id=r.credential and c.revision=r.revision and c.status='VERIFIED' and r.status='PROBING' and r.dispatched is null and r.consent_until>now() returning r.id",
+          run.id,
+        ),
+        409,
+        "VERIFICATION_STALE",
+      );
+    });
+    const usage = await chatCall(c.provider, key, m, prompt, 16);
+    if (
+      c.provider === sandbox &&
+      model !== weather &&
+      usage.text !== "Controlled sandbox response"
+    )
+      throw new Upstream("INTEGRITY_FAILURE", true);
+    if (run.automatic)
+      await db.rows(
+        "update probe_consents set remaining=remaining+$2::numeric where id=$1",
+        run.consent_id,
+        String(bound - BigInt(usage.actual)),
+      );
+    await db.rows(
+      "update verification_runs set charged=$2 where id=$1",
+      run.id,
+      usage.actual,
     );
     const after = await inspect(c.provider, key),
       controlled = c.provider === sandbox;
@@ -259,7 +502,32 @@ export async function verifyModel(
       422,
       "QUOTA_EXHAUSTED",
     );
+    const current = paid(after.models, model);
+    check(
+      current.input_rate === m.input_rate &&
+        current.output_rate === m.output_rate,
+      409,
+      "PRICE_CHANGED",
+    );
     await transaction(async (d) => {
+      check(
+        await d.one(
+          "select id from providers where id=$1 and enabled and config_version=$2 and policy_version=$3 for share",
+          c.provider,
+          c.config_version,
+          c.policy_version,
+        ),
+        409,
+        "VERIFICATION_STALE",
+      );
+      check(
+        await d.one(
+          "select id from verification_runs where id=$1 and status='PROBING' and lease_until>now() for update",
+          run.id,
+        ),
+        409,
+        "LEASE_EXPIRED",
+      );
       check(
         await d.one(
           "update credentials set quota=$2,checked_at=now(),reason=null,next_check=now()+interval '5 minutes' where id=$1 and status='VERIFIED' and revision=$3 returning id",
@@ -285,13 +553,39 @@ export async function verifyModel(
         },
         ttl,
       );
+      const decision = await trust(d, c, model);
+      await d.rows(
+        "insert into verification_snapshots(run,credential,revision,model,grade,checks,expires,score) values($1,$2,$3,$4,$5,$6,least(now()+make_interval(secs=>$7),$8::timestamptz),$9)",
+        run.id,
+        id,
+        c.revision,
+        model,
+        decision.grade,
+        {
+          credential: "PASS",
+          service: "PASS",
+          pricing: "PASS",
+          provider: "PASS",
+          health: "PASS",
+          funding: controlled ? "SANDBOX" : "UNKNOWN",
+          balance: controlled ? "SANDBOX_QUOTA" : "UNKNOWN",
+          isolation: controlled ? "PASS" : "UNKNOWN",
+          authorization: decision.authorized ? "PASS" : "UNKNOWN",
+          control: decision.authorized ? "PASS" : "UNKNOWN",
+          review: decision.review,
+          trust: decision,
+        },
+        Math.min(ttl, 900),
+        decision.permissionExpiry,
+        decision.score,
+      );
       await d.rows(
         "update offer_health set blocked=null,failures=0 where offer in(select o.id from offers o join supply_pools p on p.id=o.pool where p.credential=$1 and o.model=$2)",
         id,
         model,
       );
       await d.rows(
-        "update offers set reason=null where reason is distinct from 'ADMIN_SUSPENDED' and pool in(select id from supply_pools where credential=$1) and model=$2",
+        "update offers set reason=null where reason is distinct from 'ADMIN_SUSPENDED' and not exists(select 1 from integrity_incidents where offer=offers.id and resolved is null) and pool in(select id from supply_pools where credential=$1) and model=$2",
         id,
         model,
       );
@@ -303,12 +597,21 @@ export async function verifyModel(
       run.id,
       reason,
     );
-    await pause(id, reason);
+    if (reason === "INTEGRITY_FAILURE") {
+      await db.rows(
+        "insert into integrity_incidents(offer,reason) select o.id,$3 from offers o join supply_pools p on p.id=o.pool where p.credential=$1 and o.model=$2 and o.revision=$4 and o.status<>'ARCHIVED'",
+        id,
+        model,
+        reason,
+        c.revision,
+      );
+    }
+    await pause(id, reason, c.revision);
     throw e;
   }
-  return evidence(owner, id, model);
+  return evidence(c.owner, id, model, run.id);
 }
-async function pause(id: string, reason: string) {
+async function pause(id: string, reason: string, revision: number) {
   if (
     [
       "AUTH_INVALID",
@@ -318,34 +621,37 @@ async function pause(id: string, reason: string) {
     ].includes(reason)
   )
     await db.rows(
-      "update credentials set reason=$2,status='INVALID' where id=$1 and status='VERIFIED'",
+      "update credentials set reason=$2,status='INVALID' where id=$1 and status='VERIFIED' and revision=$3",
       id,
       reason,
+      revision,
     );
 }
 export async function refresh() {
   const due = await db.one(
-    `update offer_health set blocked=now()+interval '2 minutes' where offer=(select h.offer from offer_health h join offers o on o.id=h.offer join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential where o.status='ACTIVE' and o.expires>now() and o.reason in ('TRANSIENT','RATE_LIMITED') and h.blocked<=now() and c.status='VERIFIED' and c.provider='controlled-demo' and p.held+p.reserved=0 order by h.blocked limit 1 for update of h skip locked) returning offer`,
+    `update probe_consents set due=now()+make_interval(secs=>$1+random()*10) where id=(select v.id from probe_consents v join credentials c on c.id=v.credential and c.revision=v.revision join supply_pools p on p.credential=c.id join offers o on o.pool=p.id and o.model=v.model left join offer_health h on h.offer=o.id join lateral(select status,reason from verification_runs where credential=v.credential and revision=v.revision and model=v.model order by created desc limit 1) last_run on true where v.revoked is null and v.expires>now() and v.remaining>0 and p.held+p.reserved=0 and c.status='VERIFIED' and o.status='ACTIVE' and o.expires>now() and (last_run.status='VERIFIED' or last_run.reason in ('TRANSIENT','RATE_LIMITED')) and ((o.reason is null and v.due<now()) or (o.reason in ('TRANSIENT','RATE_LIMITED') and h.blocked<=now() and v.due<now())) order by v.due limit 1 for update of v skip locked) returning *`,
+    Math.floor(Math.min(ttl, 900) * 0.75),
   );
   if (due) {
-    const row = await db.one(
-      "select o.owner,o.model,p.credential from offers o join supply_pools p on p.id=o.pool where o.id=$1",
-      due.offer,
+    const c = await db.one(
+      "select owner from credentials where id=$1",
+      due.credential,
     );
-    try {
-      await verifyModel(
-        row.owner,
-        row.credential,
-        { model: row.model, consent: true },
-        true,
-      );
-    } catch (e) {
-      if (e instanceof Upstream) await unhealthy(due.offer, e);
-    }
+    await verifyModel(
+      c.owner,
+      due.credential,
+      {
+        model: due.model,
+        expectedCredentialRevision: due.revision,
+        budget: due.per_check,
+        consent: true,
+        async: true,
+      },
+      true,
+    ).catch(() => {});
   }
-
   const c = await db.one(
-    `update credentials set next_check=now()+make_interval(secs=>280+random()*40) where id=(select c.id from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.status='VERIFIED' and c.next_check<=now() and exists(select 1 from supply_pools p join offers o on o.pool=p.id where p.credential=c.id and o.status='ACTIVE' and o.expires>now()) order by next_check limit 1 for update of c skip locked) returning *`,
+    `update credentials set next_check=now()+make_interval(secs=>200+random()*40) where id=(select c.id from credentials c join providers pr on pr.id=c.provider and pr.enabled where c.status='VERIFIED' and c.next_check<=now() and exists(select 1 from supply_pools p join offers o on o.pool=p.id where p.credential=c.id and o.status='ACTIVE' and o.expires>now()) order by next_check limit 1 for update of c skip locked) returning *`,
   );
   if (!c) return;
   try {
@@ -356,17 +662,26 @@ export async function refresh() {
       "QUOTA_EXHAUSTED",
     );
     await db.rows(
-      "update credentials set quota=least(quota,$2),checked_at=now() where id=$1",
+      "update credentials c set status='INVALID',reason='QUOTA_EXHAUSTED' from supply_pools p where c.id=$1 and c.revision=$2 and p.credential=c.id and p.reserved+p.held>$3 and not exists(select 1 from quotes q join api_requests r on r.quote=q.id where q.pool=p.id and r.state in ('EXECUTING','UNKNOWN'))",
       c.id,
+      c.revision,
       meta.remaining,
     );
-    for (const r of await db.rows(
-      "select distinct on (model) r.*,e.details from verification_runs r join verification_evidence e on e.run=r.id where credential=$1 order by model,created desc",
+    await db.rows(
+      "update credentials set quota=least(quota,$2),checked_at=now() where id=$1 and revision=$3",
       c.id,
+      meta.remaining,
+      c.revision,
+    );
+    for (const r of await db.rows(
+      "select distinct on (model) r.*,e.details from verification_runs r join verification_evidence e on e.run=r.id where credential=$1 and revision=$2 order by model,created desc",
+      c.id,
+      c.revision,
     )) {
       const m = meta.models.find((m) => m.model === r.model);
       if (
         !m ||
+        m.request_rate !== r.details.request_rate ||
         m.input_rate !== r.details.input_rate ||
         m.output_rate !== r.details.output_rate
       )
@@ -374,31 +689,32 @@ export async function refresh() {
           "update verification_evidence set expires=now() where run=$1",
           r.id,
         );
-      else
-        await db.rows(
-          "update verification_evidence set expires=now()+make_interval(secs=>$2) where run=$1 and expires>now() and observed>now()-interval '1 day'",
-          r.id,
-          ttl,
-        );
+      // Metadata checks cannot renew the service probe or its immutable snapshot.
     }
   } catch (e) {
-    await pause(c.id, e instanceof Fault ? e.message : "TRANSIENT");
+    await pause(c.id, e instanceof Fault ? e.message : "TRANSIENT", c.revision);
   }
 }
 export async function unhealthy(offer: string, error: unknown) {
   const reason = error instanceof Fault ? error.message : "EXECUTION_UNKNOWN";
   if (reason === "BUYER_INPUT") return;
   const c = await db.one(
-    "select p.credential from offers o join supply_pools p on p.id=o.pool where o.id=$1",
+    "select p.credential,o.revision from offers o join supply_pools p on p.id=o.pool where o.id=$1",
     offer,
   );
-  await pause(c.credential, reason);
+  await pause(c.credential, reason, c.revision);
   const h = await db.one(
     `insert into offer_health(offer,history,failures,blocked,updated) values($1,'0',1,now()+make_interval(secs=>$2),now()) on conflict(offer) do update set history=right(offer_health.history||'0',100),failures=offer_health.failures+1,updated=now(),blocked=case when $3='TRANSIENT' then now()+make_interval(secs=>least(300,30*power(2,least(4,offer_health.failures-2)))+random()) else excluded.blocked end returning failures`,
     offer,
     error instanceof Upstream ? error.wait : 30,
     reason,
   );
+  if (reason === "RATE_LIMITED" || (reason === "TRANSIENT" && h.failures >= 3))
+    await db.rows(
+      "update probe_consents set due=now() where credential=$1 and model=(select model from offers where id=$2) and revoked is null",
+      c.credential,
+      offer,
+    );
   if (reason === "TRANSIENT" && h.failures < 3)
     await db.rows("update offer_health set blocked=null where offer=$1", offer);
   if (reason !== "TRANSIENT" || h.failures >= 3)
