@@ -1,4 +1,4 @@
-import { weather, weatherCost } from "./service.ts";
+import { weather, weatherCost, speech, speechRate } from "./service.ts";
 import { z } from "zod";
 export class Fault extends Error {
   constructor(
@@ -57,6 +57,7 @@ export const chat = z.strictObject({
 });
 const ceil = (a: bigint, b: bigint) => (a + b - 1n) / b;
 export function units(o: any, i: number, n: number) {
+  if (o.model === speech) return BigInt(i) * speechRate;
   if (o.model === weather) return BigInt(weatherCost);
   return (
     ceil(BigInt(i) * BigInt(o.input_rate), 1000000n) +
