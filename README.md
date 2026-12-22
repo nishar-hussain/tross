@@ -103,3 +103,30 @@ The Testnet deploy tool generates isolated development identities in .env.testne
 A funded rehearsal requires a separate empty database, LOCAL_DEMO=false, a fresh VAULT_KEY, WEB_ORIGIN with TLS, ADMIN_ADDRESS, the contract ID and isolated API/worker credentials from .env.example. Set these through the process environment. Do not run the local seed script or pnpm dev against Testnet. Provision a buyer with test USDC and a separate seller with the correct trustline. The buyer escape tool pnpm stellar:refund takes ALLOCATION_ID, CAPACITY_ESCROW_CONTRACT_ID and the original buyer’s local AGENT_SECRET after grace. Test this independently before relying on it.
 
 **Unaudited prototype.** No public hosting, mainnet support, external provider resale permission or real-money operation is implied.
+
+## ElevenLabs speech on Stellar Testnet
+
+Start `npm run demo:usdc`. New profiles enable ElevenLabs. For existing profiles set `ELEVENLABS_ENABLED=true` in .env.usdc and restart the launcher. Confirm that /api/v1/providers lists elevenlabs in registry. A provider can be enabled without a public listing. Public models come from eligible seller offers only.
+
+### Seller
+
+1. In Sell choose ElevenLabs. Use a dedicated restricted key with access to [subscription details](https://elevenlabs.io/docs/api-reference/user/subscription/get), [model metadata](https://elevenlabs.io/docs/api-reference/models/list) and [text to speech](https://elevenlabs.io/docs/api-reference/text-to-speech/convert). Set a low credit limit with the provider. Keep the key out of chat, logs and buyer applications.
+2. Select **Check credits** to view the plan, used and remaining credits, and next reset if available. Only User Read is needed. This works on free and paid plans without saving a credential or synthesizing speech. Use **Refresh credits** for an updated reading or **Clear key** to remove an unsaved key from the form. To sell, confirm permission only if authorized, then validate and save the key. Tross supports free and paid plans for Testnet pricing and verification. Both require Multilingual v2 access. Standard free use is noncommercial under the [ElevenLabs terms](https://elevenlabs.io/terms-of-use). A reviewer must confirm permission for the proposed distribution on the specific plan before publication. Changing plans requires a new review. Remaining subscription credits are shared and the actual key limit may be lower. No bulk sales are allowed.
+3. Set a price in basis points and use the character count to preview the buyer charge and your payout. Select elevenlabs/eleven_multilingual_v2. Set the check ceiling to 0.01 reference USD and monitoring to 0 for one manual check. Verify model sends the 11-character text “Hello Tross” to the fixed voice JBFqnCBsd6RMkjVDRZzb. Each check uses real provider credits, including on Testnet. The check validates MP3 format and frame boundaries, not spoken content.
+4. A separate operator must review the right to resell and account control against the [provider terms](https://elevenlabs.io/terms-of-use). Use the admin review controls with genuine evidence references. Approval includes a funding exception for shared quota. A successful probe alone keeps sales blocked. Reverify following approval and publish in Per use only mode, within the displayed spending ceiling. Review the Testnet XLM fee in your wallet before signing.
+
+### Buyer
+
+Choose the listed speech model and get a scoped marketplace key and route profile. The Tross client handles the x402 challenge for POST /v1/audio/speech with a JSON body such as `{"input":"Hello Tross"}`. Maximum length is 500 Unicode code points. The input goes to ElevenLabs. The JSON response contains base64 MP3 in audio, usage.characters and an exchange receipt. Use the same idempotency key for retries of identical input.
+
+Configure the client process with EXCHANGE_API_KEY, EXCHANGE_ROUTE_PROFILE, AGENT_SECRET for a restricted Testnet buyer and TREASURY_ADDRESS from the trusted deployment. Use the configured WEB_ORIGIN for EXCHANGE_API_URL. Run from a directory without an existing speech.mp3.
+
+```sh
+EXCHANGE_MODEL=elevenlabs/eleven_multilingual_v2 EXCHANGE_TEXT="Hello Tross" pnpm agent
+```
+
+The [reference tariff](https://elevenlabs.io/pricing/api) is pinned at USD 0.08 per 1,000 characters. Each character costs 800 reference atomic units. At 7000 basis points, 11 characters cost 0.000616 Testnet USDC before fees. A seller's actual subscription cost may differ. Review the tariff before provider pricing changes and disable the provider if it no longer matches.
+
+### Verification
+
+Run `pnpm test` for pricing, input, subscription and MP3 validation. Run `LISTING_FIXTURES=true pnpm exec tsx scripts/speech-integration.ts` only against a disposable migrated simulator database with no other running API or worker. This test intercepts provider requests inside the test process, uses simulated settlement, and checks the approval gate, publication, buyer response, replay and refund queue. It makes no live ElevenLabs calls.
