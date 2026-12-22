@@ -14,7 +14,7 @@ import {
   rpc,
   xdr,
 } from "@stellar/stellar-sdk";
-import { weather, weatherPath } from "../shared/service.ts";
+import { weather, weatherPath, speech, speechPath } from "../shared/service.ts";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
@@ -132,7 +132,11 @@ export function challenge(q: any) {
     resource: {
       url:
         env.WEB_ORIGIN +
-        (q.snapshot.model === weather ? weatherPath : "/v1/chat/completions"),
+        (q.snapshot.model === speech
+          ? speechPath
+          : q.snapshot.model === weather
+            ? weatherPath
+            : "/v1/chat/completions"),
       description: "Fixed price request",
       mimeType: "application/json",
     },
