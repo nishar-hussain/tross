@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { weather, weatherPath } from "../../packages/shared/service.ts";
+import { reviews, submit, resolveReview, version } from "./trust.ts";
 import { NestFactory } from "@nestjs/core";
 import { Module, Controller, All, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
@@ -72,7 +74,7 @@ async function handle(req: Request, res: Response) {
     return { ready: true, simulation: demo };
   }
   const origin = !get && validateOrigin(req);
-  if (post && p === "/v1/chat/completions") {
+  if (post && (p === "/v1/chat/completions" || p === weatherPath)) {
     await gateway(req, res);
     return;
   }
@@ -96,6 +98,11 @@ async function handle(req: Request, res: Response) {
       };
     return {
       simulation: demo,
+      capabilities: (
+        await db.rows(
+          "select p.id,p.config_version,p.policy_version,v.capabilities from providers p join provider_config_versions v on v.provider=p.id and v.version=p.config_version where p.enabled",
+        )
+      ).filter((r) => enabled(r.id)),
       listingRegistry: fixtureMode ? null : registry.contractId(),
       settlementAsset: token,
       treasury,
@@ -191,6 +198,37 @@ async function handle(req: Request, res: Response) {
       owner,
       method + " " + parts[1] + (id === "credentials" ? "/credentials" : ""),
       uuid.safeParse(id).success ? id : null,
+    );
+  if (p === "/providers/requests" && get)
+    return db.rows(
+      "select id,status,reason,name,created from provider_submissions where requester=$1 order by created desc limit 50",
+      owner,
+    );
+  if (p === "/providers/requests" && post) return submit(owner, b);
+  if (get && p.startsWith("/providers/requests/"))
+    return db.one(
+      "select id,status,reason,name,created from provider_submissions where requester=$1 and id=$2",
+      owner,
+      uuid.parse(parts[3]),
+    );
+  if (post && p === "/seller/monitoring/revoke") {
+    const v = z.strictObject({ credential: uuid, model: z.string() }).parse(b);
+    return db.rows(
+      "update probe_consents v set revoked=now() from credentials c where v.credential=c.id and c.owner=$1 and c.id=$2 and v.model=$3 and v.revoked is null returning v.id",
+      owner,
+      v.credential,
+      v.model,
+    );
+  }
+  if (get && p === "/seller/trust")
+    return db.rows(
+      `select distinct on (r.credential,r.model) r.credential,r.model,r.id,(select remaining from probe_consents where credential=c.id and revision=c.revision and model=r.model and revoked is null and expires>now()) monitoring,r.status,r.reason,r.charged,r.budget,r.created,r.dispatched,r.revision,s.checks,s.grade,s.score,s.expires,e.details->>'balance' balance,e.details->>'allowance' allowance from verification_runs r join credentials c on c.id=r.credential and c.revision=r.revision left join verification_snapshots s on s.run=r.id left join verification_evidence e on e.run=r.id where c.owner=$1 order by r.credential,r.model,r.created desc`,
+      owner,
+    );
+  if (get && p === "/seller/probes")
+    return db.rows(
+      "select r.model,r.created,r.status,r.reason,r.charged,r.budget,r.dispatched from verification_runs r join credentials c on c.id=r.credential where c.owner=$1 order by r.created desc limit 100",
+      owner,
     );
   if (post && p === "/auth/logout") {
     await db.rows("delete from sessions where hash=$1", sessionHash(req));
@@ -296,9 +334,24 @@ async function handle(req: Request, res: Response) {
     }
     if (id === "credentials") {
       if (post && !parts[4]) return draft(owner, b, sub);
-      if (post && parts[4] === "verify") return verifyModel(owner, sub, b);
+      if (post && parts[4] === "verify") {
+        const result = await verifyModel(
+          owner,
+          sub,
+          b,
+          false,
+          req.get("Idempotency-Key"),
+        );
+        if (b.async) res.status(202).json(result);
+        return result;
+      }
       if (get && parts[4] === "verification")
-        return evidence(owner, sub, req.query.model as string);
+        return evidence(
+          owner,
+          sub,
+          req.query.model as string,
+          req.query.run as string,
+        );
     }
     if (del && id === "credentials" && sub)
       return transaction(async (d) => {
@@ -340,12 +393,17 @@ async function handle(req: Request, res: Response) {
       return pool;
     }
     if (get && id === "offers") {
-      const listed = new Set((await book()).map((o) => o.id));
+      const listed = new Map((await book()).map((o) => [o.id, o]));
       const rows = await db.rows(
         "select o.*,p.available,p.held,p.reserved,p.consumed,p.approved,c.reason credential_reason from offers o join supply_pools p on o.pool=p.id join credentials c on c.id=p.credential where o.owner=$1",
         owner,
       );
-      return rows.map((o) => ({ ...o, listed: listed.has(o.id) }));
+      return rows.map((o) => ({
+        ...o,
+        listed: listed.has(o.id),
+        trust: listed.get(o.id)?.trust,
+        verified_at: listed.get(o.id)?.verified_at,
+      }));
     }
     if (
       post &&
@@ -382,7 +440,8 @@ async function handle(req: Request, res: Response) {
         );
         check(c && enabled(c.provider), 422, "POOL_UNAVAILABLE");
         check(
-          !v.allowBulk || c.provider === sandbox,
+          !v.allowBulk ||
+            (c.provider === sandbox && v.providerModelId !== weather),
           422,
           "BULK_CAPACITY_UNVERIFIED",
         );
@@ -571,7 +630,20 @@ async function handle(req: Request, res: Response) {
       id,
     );
   if (parts[1] === "admin") {
-    check(u.admin);
+    check(
+      u.admin ||
+        (u.reviewer &&
+          ((get && p === "/admin/verification/reviews") ||
+            (post && id === "providers" && parts[4] === "config-versions"))),
+    );
+    if (get && p === "/admin/verification/reviews") {
+      const report = await reviews();
+      return u.admin ? report : { proposals: report.proposals };
+    }
+    if (post && ["incidents", "submissions"].includes(id))
+      return resolveReview(id, parts[3], owner, b);
+    if (post && id === "providers" && parts[4] === "config-versions")
+      return version(parts[3], owner, b);
     if (post && id === "providers")
       return db.rows(
         "update providers set enabled=$2 where id=$1 returning id,enabled",
@@ -582,25 +654,41 @@ async function handle(req: Request, res: Response) {
       const v = z
         .strictObject({
           decision: z.enum(["APPROVED", "REJECTED"]),
+          model: z.string().min(1).max(160),
+          revision: z.int().positive(),
+          control: z.string().regex(/^[A-Za-z0-9_-]{3,80}$/),
+          fundingException: z.boolean(),
           evidence: z.string().regex(/^[A-Za-z0-9_-]{3,80}$/),
           expires: expiry,
         })
         .parse(b);
       return transaction(async (d) => {
+        check(
+          v.expires <= new Date(Date.now() + 30 * 86400000) &&
+            (v.decision === "REJECTED" || v.fundingException),
+          422,
+          "REVIEW_REQUIRED",
+        );
         const c = await d.one(
-          "update credentials set permission=$2 where id=$1 and owner<>$3 and provider='openrouter' and status='VERIFIED' returning id",
+          "update credentials set permission=$2 where id=$1 and owner<>$3 and provider='openrouter' and status='VERIFIED' and revision=$4 and exists(select 1 from verification_runs r where r.credential=credentials.id and r.model=$5 and r.revision=$4 and r.status='VERIFIED') returning id",
           uuid.parse(parts[3]),
           v.decision,
           owner,
+          v.revision,
+          v.model,
         );
         check(c);
         return d.one(
-          "insert into authorization_reviews(credential,reviewer,decision,evidence_ref,policy_version,expires) select $1,$2,$3,$4,policy_version,$5 from providers where id='openrouter' returning id",
+          "insert into authorization_reviews(credential,reviewer,decision,evidence_ref,policy_version,expires,revision,model,control_ref,funding_exception,config_version) select $1,$2,$3,$4,policy_version,$5,$6,$7,$8,$9,config_version from providers where id='openrouter' returning id",
           c.id,
           owner,
           v.decision,
           v.evidence,
           v.expires,
+          v.revision,
+          v.model,
+          v.control,
+          v.fundingException,
         );
       });
     }
@@ -644,8 +732,9 @@ async function handle(req: Request, res: Response) {
     if (get && id === "reconcile")
       return {
         summary: await reconcile(),
+        reviews: await reviews(),
         verification: await db.rows(
-          "select id,provider,permission,status,reason,checked_at from credentials where revision>0 and provider='openrouter'",
+          "select distinct c.id,c.provider,c.permission,c.status,c.reason,c.checked_at,c.revision,r.model from credentials c join verification_runs r on r.credential=c.id and r.revision=c.revision and r.status='VERIFIED' where c.provider='openrouter'",
         ),
         metrics: await db.rows(
           "select status,reason,count(*) from verification_runs group by status,reason",
