@@ -1344,3 +1344,120 @@ strong span {
     order: -1;
   }
 }
+
+.credit-actions,
+.credit-valid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.credits {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 18px;
+  border-radius: 15px;
+  margin: 18px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.credits .line {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+.credit-plan {
+  text-transform: capitalize;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 3px 10px;
+  font-weight: 600;
+}
+.credit-valid {
+  color: var(--green);
+  gap: 5px;
+  font-size: 13px;
+}
+.credit-balance {
+  margin: 16px 0 12px;
+  color: var(--muted);
+}
+.credit-balance strong {
+  display: block;
+  font-size: clamp(26px, 5vw, 36px);
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.credits progress {
+  display: block;
+  width: 100%;
+  height: 9px;
+  margin: 8px 0 18px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--orange);
+}
+.credits progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.credits progress::-webkit-progress-value {
+  background: var(--orange);
+}
+.credits p {
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+.credit-rule {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.credits .credit-rule strong {
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.credits .credit-balance strong {
+  font-size: clamp(28px, 5vw, 36px);
+}
+.speech-pricing {
+  margin: 24px 0;
+  padding: 20px 0;
+  border-block: 1px solid var(--line);
+}
+.speech-pricing .credit-actions button {
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.speech-pricing [aria-pressed="true"] {
+  color: #a6310b;
+  background: #fff1e9;
+  border-color: var(--orange);
+}
+.speech-quote {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  font-size: 14px;
+  border-radius: 12px;
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+.speech-quote .line {
+  flex-wrap: wrap;
+}
+.speech-quote .line:first-child b {
+  font-size: 19px;
+}
+.speech-quote .line:last-of-type {
+  color: var(--green);
+}
+.speech-quote p {
+  margin: 0;
+  font-size: 13px;
+}

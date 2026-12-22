@@ -28,8 +28,11 @@ import {
   BriefcaseBusiness,
   KeyRound,
 } from "lucide-react";
-import { budget } from "../../../packages/shared/core";
+import { budget, price } from "../../../packages/shared/core";
 import {
+  speech,
+  speechPath,
+  speechRate,
   weather,
   weatherPath,
   weatherCost,
@@ -87,6 +90,22 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
         "Stellar rejected the transaction. Check your Testnet XLM balance and sign the draft again.",
       LISTING_CHANGED:
         "This draft changed or the signature expired. Refresh and sign again.",
+      ELEVENLABS_USER_READ_REQUIRED:
+        "ElevenLabs denied subscription access. Enable User Read on this key and try again.",
+      ELEVENLABS_MODELS_READ_REQUIRED:
+        "ElevenLabs denied model access. Enable Models Read on this key and try again.",
+      ELEVENLABS_MODEL_UNAVAILABLE:
+        "This account does not list Multilingual v2 for text to speech.",
+      ELEVENLABS_USAGE_UNKNOWN:
+        "ElevenLabs did not return usable subscription limits. Check your account usage and retry.",
+      SUBSCRIPTION_INACTIVE:
+        "Check that your ElevenLabs subscription is active and supported.",
+      SUBSCRIPTION_CHANGED:
+        "The plan changed. Refresh credits and verify the model again.",
+      ACCESS_DENIED:
+        "Check that your dedicated key has the required permissions.",
+      QUOTA_EXHAUSTED:
+        "Provider quota exhausted. Check your subscription and key limits.",
       AUTH_INVALID: "Replace this key. The provider rejected it.",
       MODEL_NOT_AVAILABLE: "Select a model from the provider catalogue.",
       FREE_MODEL_INELIGIBLE:
@@ -188,7 +207,9 @@ function ModelPicker({
       </button>
       {current && (
         <p className="rate">
-          {model === weather ? (
+          {model === speech ? (
+            "ElevenLabs speech · $0.08 per 1,000 characters"
+          ) : model === weather ? (
             fmt(weatherCost) + " USD per weather request"
           ) : (
             <>
@@ -231,7 +252,9 @@ function ModelPicker({
             <span>
               {m.model}
               <span className="subtext">
-                {m.model === weather ? (
+                {m.model === speech ? (
+                  "$0.08 per 1,000 characters"
+                ) : m.model === weather ? (
                   fmt(weatherCost) + " USD per request"
                 ) : (
                   <>
@@ -247,6 +270,165 @@ function ModelPicker({
         {!results.length && <p>No matching models.</p>}
       </dialog>
     </div>
+  );
+}
+type Credits = {
+  tier: string;
+  total: number;
+  used: number;
+  remaining: number;
+  resetAt: string | null;
+  checkedAt: string;
+  restriction: string | null;
+};
+function CreditSummary({
+  credits: c,
+  saved,
+}: {
+  credits: Credits;
+  saved: boolean;
+}) {
+  const percent = c.total ? (c.used / c.total) * 100 : null;
+  const count = (v: number) => v.toLocaleString();
+  return (
+    <section className="credits" aria-label="ElevenLabs credit usage">
+      <div className="line">
+        <strong>ElevenLabs</strong>
+        <span className="credit-plan">{c.tier.replaceAll("_", " ")} plan</span>
+      </div>
+      <div className="credit-valid">
+        <CheckCircle2 size={15} /> Key verified for credit checks
+      </div>
+      <div className="credit-balance">
+        <strong>{count(c.remaining)}</strong> credits remaining
+      </div>
+      <div className="line">
+        <span>
+          {count(c.used)} used of {count(c.total)}
+        </span>
+        <b>
+          {percent === null
+            ? "No allowance"
+            : percent.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+              "% used"}
+        </b>
+      </div>
+      <progress
+        aria-label="Credits used"
+        max={c.total || 1}
+        value={Math.min(c.total, c.used)}
+      />
+      <div className="line">
+        <span>Next reset</span>
+        <b>{c.resetAt ? time(c.resetAt) : "Not reported"}</b>
+      </div>
+      <div className="line">
+        <span>Last checked</span>
+        <span>{time(c.checkedAt)}</span>
+      </div>
+      <p>
+        These credits are shared across the account. This key may have a lower
+        spending limit.
+      </p>
+      <div className="credit-rule">
+        <strong>
+          {c.restriction
+            ? "Listing unavailable"
+            : "Pay per use · Stellar Testnet"}
+        </strong>
+        <p>
+          {c.restriction === "QUOTA_EXHAUSTED"
+            ? "Refresh after your credits reset."
+            : c.restriction
+              ? "Check your subscription status."
+              : c.tier === "free"
+                ? "Free plans can configure and verify speech. ElevenLabs limits standard free use to noncommercial purposes. Publishing requires permission covering this use."
+                : "Publishing requires a successful speech check and resale approval."}{" "}
+          {!saved && "This check did not save your key."}
+        </p>
+      </div>
+    </section>
+  );
+}
+function SpeechPricing({
+  bps,
+  setBps,
+}: {
+  bps: string;
+  setBps: (value: string) => void;
+}) {
+  const [length, setLength] = useState("100");
+  const rate = Number(bps);
+  const valid = Number.isInteger(rate) && rate >= 500 && rate <= 10000;
+  const chars = Number(length);
+  const amount =
+    valid && Number.isInteger(chars) && chars >= 1 && chars <= 500
+      ? price(speechRate * BigInt(chars), rate)
+      : null;
+  return (
+    <section className="speech-pricing" aria-label="Speech pricing">
+      <h3>What buyers pay</h3>
+      <p>
+        Multilingual v2 · {fmt(speechRate * 1000n)} USDC per 1,000 characters
+        before your discount.
+      </p>
+      <Field
+        label="Price multiplier · basis points"
+        value={bps}
+        set={setBps}
+        type="number"
+      />
+      <div className="credit-actions">
+        {[5000, 7000, 9000, 10000].map((b) => (
+          <button
+            type="button"
+            key={b}
+            aria-pressed={rate === b}
+            onClick={() => setBps(String(b))}
+          >
+            {b === 10000 ? "Full price" : (10000 - b) / 100 + "% off"}
+          </button>
+        ))}
+      </div>
+      <Field
+        label="Example request · characters (1–500)"
+        type="number"
+        value={length}
+        set={setLength}
+      />
+      <div aria-live="polite" className="speech-quote">
+        {amount ? (
+          <>
+            <div className="line">
+              <span>Buyer pays</span>
+              <b>{fmt(amount.total)} USDC</b>
+            </div>
+            <div className="line">
+              <span>Buyer discount</span>
+              <b>{(10000 - rate) / 100}%</b>
+            </div>
+            <div className="line">
+              <span>Platform fee</span>
+              <b>{fmt(amount.fee)} USDC</b>
+            </div>
+            <div className="line">
+              <span>You receive</span>
+              <b>{fmt(amount.amount)} USDC</b>
+            </div>
+            <p>
+              Example for one successful request. The actual price depends on
+              text length. Provider costs are separate.
+            </p>
+          </>
+        ) : (
+          <p>
+            {valid
+              ? "Enter 1 to 500 whole characters."
+              : "Enter 500 to 10,000 whole basis points."}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 function Meter({ remaining, total }: { remaining: string; total: string }) {
@@ -300,6 +482,10 @@ export default function Exchange({ page }: { page: string }) {
     [credential, setCredential] = useState<any>(),
     [rotation, setRotation] = useState(""),
     [providerSecret, setProviderSecret] = useState(""),
+    [credits, setCredits] = useState<Credits | null>(null),
+    [readingCredits, setReadingCredits] = useState(false),
+    [validatingKey, setValidatingKey] = useState(false),
+    [keyError, setKeyError] = useState(""),
     [proof, setProof] = useState<any>(),
     [sellerModel, SellerModel] = useState(""),
     [cap, Cap] = useState(""),
@@ -418,8 +604,10 @@ export default function Exchange({ page }: { page: string }) {
     setListingMessage("");
     setRotation("");
     setProviderSecret("");
+    setKeyError("");
     setProof(null);
     setCredential(null);
+    setCredits(null);
   }, [user?.id]);
   const requestedModel =
     typeof window === "undefined"
@@ -496,8 +684,10 @@ export default function Exchange({ page }: { page: string }) {
     P("");
     E("New key");
     setCredential(null);
+    setCredits(null);
     setProof(null);
     setProviderSecret("");
+    setKeyError("");
     U(null);
     J("");
     M(false);
@@ -575,11 +765,82 @@ export default function Exchange({ page }: { page: string }) {
     T(false);
     N("Allocation active. Use a scoped key below.");
   }
+  const cleanKey = providerSecret.trim();
+  const keyFormatHint = !cleanKey
+    ? "Enter your dedicated provider key above."
+    : !/^[!-~]{12,512}$/.test(cleanKey)
+      ? "Paste the complete API key without spaces or a Bearer prefix."
+      : "";
+  const isSpeech = sellerProvider === "elevenlabs";
+  const showSave =
+    !isSpeech || (!!credits && !credits.restriction && !credential);
+  const keyHint =
+    keyFormatHint ||
+    (!attest
+      ? "Confirm permission using the checkbox above to enable validation."
+      : "");
+  async function checkCredits() {
+    setReadingCredits(true);
+    setKeyError("");
+    try {
+      const report = await api(
+        "seller/credentials/credits",
+        credential ? { credential: credential.id } : { secret: cleanKey },
+      );
+      setCredits(report);
+      if (
+        credential &&
+        proof?.details?.tier &&
+        proof.details.tier !== report.tier
+      )
+        setProof(null);
+    } catch (error) {
+      setCredits(null);
+      setKeyError(
+        error instanceof Error &&
+          !(error instanceof TypeError || error instanceof SyntaxError)
+          ? error.message
+          : "Could not reach ElevenLabs. Retry the credit check.",
+      );
+    } finally {
+      setReadingCredits(false);
+    }
+  }
+  async function validateKey() {
+    if (keyHint) return;
+    setValidatingKey(true);
+    setKeyError("");
+    try {
+      const c = await api(
+        "seller/credentials" + (rotation ? "/" + rotation : ""),
+        { provider: sellerProvider, secret: cleanKey, attest },
+      );
+      setRotation("");
+      setProviderSecret("");
+      setCredential(c);
+      SellerModel(isSpeech ? speech : "");
+      setProof(null);
+      Cap("");
+    } catch (e) {
+      setKeyError(
+        e instanceof Error &&
+          !(e instanceof TypeError || e instanceof SyntaxError)
+          ? e.message
+          : "Could not reach the validation service. Check the connection and retry.",
+      );
+    } finally {
+      setValidatingKey(false);
+    }
+  }
   const sellerPool =
     credential &&
     data["seller/pools"]?.find((x: any) => x.credential === credential.id);
   const maximum = proof?.quota ?? credential?.maximum;
   function publicationProblem() {
+    if (isSpeech && !credits)
+      return "Check your ElevenLabs credits to continue.";
+    if (isSpeech && credits?.restriction)
+      return "This subscription is restricted from selling.";
     if (!attest) return "Confirm permission to list this capacity.";
     if (!credential) return "Validate and save your provider key first.";
     if (!sellerModel || proof?.model !== sellerModel)
@@ -719,6 +980,7 @@ export default function Exchange({ page }: { page: string }) {
     Label("");
     setProof(null);
     setCredential(null);
+    setCredits(null);
     SellerModel("");
     Cap("");
     Attest(false);
@@ -734,7 +996,9 @@ export default function Exchange({ page }: { page: string }) {
       return;
     setRotation("");
     setProviderSecret("");
+    setKeyError("");
     setCredential(null);
+    setCredits(null);
     setProof(null);
     SellerProvider(data.registry?.[0] || "controlled-demo");
     SellerModel("");
@@ -1221,9 +1485,20 @@ export default function Exchange({ page }: { page: string }) {
                   <Clip
                     value={
                       origin +
-                      (model === weather ? weatherPath : "/v1/chat/completions")
+                      (model === speech
+                        ? speechPath
+                        : model === weather
+                          ? weatherPath
+                          : "/v1/chat/completions")
                     }
                   />
+                  {model === speech && (
+                    <p>
+                      Send up to 500 characters in the input field. The client
+                      returns a base64 MP3. The agent saves speech.mp3. Use only
+                      text you have permission to share with ElevenLabs.
+                    </p>
+                  )}
                   <Clip value={profile} />
                   <Clip
                     value={
@@ -1285,9 +1560,11 @@ export default function Exchange({ page }: { page: string }) {
                       <p>
                         {bulk
                           ? fmt(units) + " reference units"
-                          : model === weather
-                            ? "One weather lookup"
-                            : "128 input + 128 output tokens"}{" "}
+                          : model === speech
+                            ? "128 characters · MP3"
+                            : model === weather
+                              ? "One weather lookup"
+                              : "128 input + 128 output tokens"}{" "}
                         · Fee {fmt(best.fee)} USDC
                       </p>
                     </div>
@@ -1453,7 +1730,9 @@ export default function Exchange({ page }: { page: string }) {
                 administrator or wallet secret.
               </p>
               <details>
-                <summary>Request provider support</summary>
+                <summary>
+                  Request support for a missing provider (optional)
+                </summary>
                 {data["providers/requests"]?.map((r: any) => (
                   <p key={r.id}>
                     {r.name} · {r.status} {r.reason}
@@ -1548,19 +1827,31 @@ export default function Exchange({ page }: { page: string }) {
                   name:
                     id === "controlled-demo"
                       ? "Controlled sandbox"
-                      : "OpenRouter",
+                      : id === "elevenlabs"
+                        ? "ElevenLabs"
+                        : "OpenRouter",
                 }))}
                 value={sellerProvider}
                 set={(v: string) => {
                   SellerProvider(v);
+                  Attest(false);
                   setRotation("");
                   setProviderSecret("");
+                  setKeyError("");
                   setCredential(null);
+                  setCredits(null);
                   setProof(null);
                   SellerModel("");
                   Modes("Per use only");
                 }}
               />
+              {sellerProvider === "elevenlabs" && (
+                <p>
+                  Use a dedicated ElevenLabs key with User Read access to check
+                  free or paid credits. This check does not generate audio.
+                  Listing also requires Models Read and Text to Speech access.
+                </p>
+              )}
               {rotation && (
                 <p>
                   Replacing the key for {short(rotation)} pauses its offers
@@ -1568,7 +1859,9 @@ export default function Exchange({ page }: { page: string }) {
                   <button
                     onClick={() => {
                       setRotation("");
+                      setCredits(null);
                       setProviderSecret("");
+                      setKeyError("");
                     }}
                   >
                     Cancel replacement
@@ -1581,51 +1874,107 @@ export default function Exchange({ page }: { page: string }) {
                 value={providerSecret}
                 set={(v: string) => {
                   setProviderSecret(v);
+                  if (isSpeech) Attest(false);
+                  setKeyError("");
                   setCredential(null);
+                  setCredits(null);
                   setProof(null);
                 }}
               />
-              <label>
-                <input
-                  type="checkbox"
-                  checked={attest}
-                  onChange={(e) => Attest(e.target.checked)}
-                />{" "}
-                I have permission to list this capacity and save the encrypted
-                key.
-              </label>
-              <button
-                disabled={!attest || !providerSecret}
-                onClick={() =>
-                  run(async () => {
-                    const c = await api(
-                      "seller/credentials" + (rotation ? "/" + rotation : ""),
-                      {
-                        provider: sellerProvider,
-                        secret: providerSecret,
-                        attest,
-                      },
-                    );
-                    setRotation("");
-                    setProviderSecret("");
-                    setCredential(c);
-                    SellerModel("");
-                    setProof(null);
-                    Cap("");
-                  })
-                }
-              >
-                Validate and save encrypted key
-              </button>
+              {isSpeech && (
+                <>
+                  <div className="credit-actions">
+                    <button
+                      className={credits ? "" : "primary"}
+                      type="button"
+                      disabled={busy || (!credential && !!keyFormatHint)}
+                      aria-describedby="key-feedback"
+                      onClick={() => run(checkCredits)}
+                    >
+                      {readingCredits
+                        ? "Checking credits…"
+                        : credits
+                          ? "Refresh credits"
+                          : "Check credits"}
+                    </button>
+                    {!credential && !!providerSecret && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProviderSecret("");
+                          setCredits(null);
+                          setKeyError("");
+                          Attest(false);
+                        }}
+                      >
+                        Clear key
+                      </button>
+                    )}
+                  </div>
+                  <div aria-live="polite">
+                    {credits && (
+                      <CreditSummary credits={credits} saved={!!credential} />
+                    )}
+                  </div>
+                </>
+              )}
+              {isSpeech && <SpeechPricing bps={bps} setBps={Bps} />}
+              {showSave && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={attest}
+                      onChange={(e) => {
+                        Attest(e.target.checked);
+                        setKeyError("");
+                      }}
+                    />{" "}
+                    I have permission to list this capacity and save the
+                    encrypted key.
+                  </label>
+                  <button
+                    type="button"
+                    aria-describedby="key-feedback"
+                    disabled={busy || !!keyHint}
+                    onClick={() => run(validateKey)}
+                  >
+                    {validatingKey
+                      ? "Checking provider key…"
+                      : "Validate and save encrypted key"}
+                  </button>
+                </>
+              )}
+              <div id="key-feedback" aria-live="polite">
+                {validatingKey ? (
+                  <p role="status">
+                    Checking access and available quota. This step does not
+                    generate audio.
+                  </p>
+                ) : keyError ? (
+                  <p role="alert" className="notice">
+                    {keyError}
+                  </p>
+                ) : !credential && (showSave ? keyHint : keyFormatHint) ? (
+                  <p>{showSave ? keyHint : keyFormatHint}</p>
+                ) : null}
+              </div>
               {credential && (
                 <>
-                  <p>
-                    Key accepted · Spending allowance{" "}
-                    {fmt(credential.allowance)} USD · Account balance{" "}
-                    {credential.balance === null
-                      ? "unknown"
-                      : fmt(credential.balance) + " sandbox units"}
-                  </p>
+                  {sellerProvider === "elevenlabs" ? (
+                    <p>
+                      Encrypted key saved · Tross allows up to{" "}
+                      {fmt(credential.maximum)} reference USD.
+                    </p>
+                  ) : (
+                    <p>
+                      Key accepted · Spending allowance{" "}
+                      {fmt(credential.allowance)} USD · Account balance{" "}
+                      {credential.balance === null
+                        ? "unknown"
+                        : fmt(credential.balance) + " sandbox units"}
+                    </p>
+                  )}
                   <Field
                     label="Model to verify"
                     value={sellerModel}
@@ -1639,12 +1988,14 @@ export default function Exchange({ page }: { page: string }) {
                     ]}
                   />
                   <p>
-                    {sellerProvider === "openrouter"
+                    {sellerProvider !== "controlled-demo"
                       ? "This probe and subsequent calls can spend real provider credits, even on Testnet."
                       : "Sandbox quota is metered independently."}{" "}
-                    {sellerModel === weather
-                      ? "One sandbox weather lookup."
-                      : "Probe limit 16 output tokens."}{" "}
+                    {sellerModel === speech
+                      ? "Each check sends “Hello Tross” (11 characters) to ElevenLabs and validates the MP3."
+                      : sellerModel === weather
+                        ? "One sandbox weather lookup."
+                        : "Probe limit 16 output tokens."}{" "}
                     Verification uses the seller’s provider allowance. Enter 0
                     for monitoring to allow only one check.
                   </p>
@@ -1716,7 +2067,9 @@ export default function Exchange({ page }: { page: string }) {
                       )}
                       {proof.details && (
                         <p>
-                          {proof.model === weather ? (
+                          {proof.model === speech ? (
+                            "$0.08 per 1,000 characters · MP3"
+                          ) : proof.model === weather ? (
                             fmt(weatherCost) + " USD per request"
                           ) : (
                             <>
@@ -1769,7 +2122,7 @@ export default function Exchange({ page }: { page: string }) {
                   )}
                   {sellerPool ? (
                     <p>Shares your existing pool and its expiry.</p>
-                  ) : (
+                  ) : isSpeech ? null : (
                     <Field
                       label={"Spending ceiling · maximum " + fmt(maximum)}
                       value={cap}
@@ -1778,98 +2131,120 @@ export default function Exchange({ page }: { page: string }) {
                   )}
                 </>
               )}
-              <Field label="Public listing name" value={label} set={Label} />
-              <Field
-                label="Price multiplier · basis points"
-                value={bps}
-                set={Bps}
-              />
-              <Field
-                label="Modes"
-                value={modes}
-                set={Modes}
-                options={
-                  proof?.eligibility.bulk
-                    ? ["Both", "Per use only", "Bulk only"]
-                    : ["Per use only"]
-                }
-              />
-              {modes !== "Per use only" && (
+              <>
+                {isSpeech && !sellerPool && (
+                  <Field
+                    label={
+                      "Spending ceiling · reference USD" +
+                      (maximum ? " · maximum " + fmt(maximum) : "")
+                    }
+                    value={cap}
+                    set={Cap}
+                  />
+                )}
+                <Field label="Public listing name" value={label} set={Label} />
+                {!isSpeech && (
+                  <Field
+                    label="Price multiplier · basis points"
+                    value={bps}
+                    set={Bps}
+                  />
+                )}
                 <Field
-                  label="Minimum bulk quantity"
-                  value={floor}
-                  set={Floor}
+                  label="Modes"
+                  value={modes}
+                  set={Modes}
+                  options={
+                    proof?.eligibility.bulk
+                      ? ["Both", "Per use only", "Bulk only"]
+                      : ["Per use only"]
+                  }
                 />
-              )}
-              <Field label="Daily limit" value={limit} set={Limit} />
-              <Field label="Validity · days" value={days} set={Days} />
+                {modes !== "Per use only" && (
+                  <Field
+                    label="Minimum bulk quantity"
+                    value={floor}
+                    set={Floor}
+                  />
+                )}
+                <Field
+                  label={
+                    isSpeech ? "Daily limit · reference USD" : "Daily limit"
+                  }
+                  value={limit}
+                  set={Limit}
+                />
+                <Field label="Validity · days" value={days} set={Days} />
 
-              {data.listingRegistry && (
-                <article>
-                  <b>USDC · Stellar Testnet</b>
-                  <p>
-                    Seller wallet {short(user.wallet)} · Payout{" "}
-                    {short(user.payout || user.wallet)}
-                  </p>
-                  <p>
-                    Publishing records your wallet, model, rate and expiry in
-                    the{" "}
-                    <a
-                      className="blue"
-                      target="_blank"
-                      rel="noreferrer"
-                      href={
-                        "https://stellar.expert/explorer/testnet/contract/" +
-                        data.listingRegistry
-                      }
-                    >
-                      listing registry
-                    </a>
-                    . Your wallet pays a network fee in Testnet XLM. No USDC is
-                    transferred at listing.
-                  </p>
-                  <p>
-                    {local ? "Buyer payments and payouts are simulated. " : ""}
-                    The exchange supports{" "}
-                    <a
-                      className="blue"
-                      target="_blank"
-                      rel="noreferrer"
-                      href={
-                        "https://stellar.expert/explorer/testnet/contract/" +
-                        data.settlementAsset
-                      }
-                    >
-                      Testnet USDC
-                    </a>{" "}
-                    only.
-                  </p>
-                </article>
-              )}
-              <div id="publish-feedback" aria-live="polite">
-                {notice && publishNotice && !menu && (
-                  <button className="notice" onClick={() => N("")}>
-                    {notice} ×
-                  </button>
+                {data.listingRegistry && (
+                  <article>
+                    <b>USDC · Stellar Testnet</b>
+                    <p>
+                      Seller wallet {short(user.wallet)} · Payout{" "}
+                      {short(user.payout || user.wallet)}
+                    </p>
+                    <p>
+                      Publishing records your wallet, model, rate and expiry in
+                      the{" "}
+                      <a
+                        className="blue"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={
+                          "https://stellar.expert/explorer/testnet/contract/" +
+                          data.listingRegistry
+                        }
+                      >
+                        listing registry
+                      </a>
+                      . Your wallet pays a network fee in Testnet XLM. No USDC
+                      is transferred at listing.
+                    </p>
+                    <p>
+                      {local
+                        ? "Buyer payments and payouts are simulated. "
+                        : ""}
+                      The exchange supports{" "}
+                      <a
+                        className="blue"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={
+                          "https://stellar.expert/explorer/testnet/contract/" +
+                          data.settlementAsset
+                        }
+                      >
+                        Testnet USDC
+                      </a>{" "}
+                      only.
+                    </p>
+                  </article>
                 )}
-                {!busy && publishHint && (credential || !notice) && (
-                  <p>{publishHint}</p>
-                )}
-              </div>
-              <button
-                className="primary full"
-                aria-describedby="publish-feedback"
-                disabled={!!publishHint}
-                onClick={() => run(publish)}
-              >
-                {publishing
-                  ? "Publishing…"
-                  : (data.listingRegistry
-                      ? "Sign & publish at "
-                      : "Publish at ") +
-                    Number(bps) / 10000 +
-                    "×"}
-              </button>
+                <div id="publish-feedback" aria-live="polite">
+                  {notice && publishNotice && !menu && (
+                    <button className="notice" onClick={() => N("")}>
+                      {notice} ×
+                    </button>
+                  )}
+                  {!busy && publishHint && (credential || !notice) && (
+                    <p>{publishHint}</p>
+                  )}
+                </div>
+                <button
+                  className="primary full"
+                  aria-describedby="publish-feedback"
+                  disabled={!!publishHint}
+                  onClick={() => run(publish)}
+                >
+                  {publishing
+                    ? "Publishing…"
+                    : (data.listingRegistry
+                        ? "Sign & publish at "
+                        : "Publish at ") +
+                      Number(bps) / 10000 +
+                      "×"}
+                </button>
+              </>
             </section>
             <div className="sellerInventory">
               <section className="panel" id="seller-listings">
@@ -2006,8 +2381,11 @@ export default function Exchange({ page }: { page: string }) {
                               );
                               setRotation(p.credential);
                               SellerProvider(p.provider);
+                              Modes("Per use only");
                               setProviderSecret("");
+                              setKeyError("");
                               setCredential(null);
+                              setCredits(null);
                               setProof(null);
                               Attest(false);
                               listingForm.current?.scrollIntoView({
@@ -2196,7 +2574,8 @@ export default function Exchange({ page }: { page: string }) {
                     {c.provider} · {c.permission}
                   </b>
                   <p>
-                    {c.id} · {c.model} · {c.status}
+                    {c.id} · {c.model} · {c.status}{" "}
+                    {c.tier && " · " + c.tier + " plan"}
                   </p>
                   {["APPROVED", "REJECTED"].map((decision) => (
                     <button
@@ -2213,13 +2592,16 @@ export default function Exchange({ page }: { page: string }) {
                           evidence &&
                           (decision === "REJECTED" ||
                             confirm(
-                              "Authorize capped per-use service for this model with unknown funding?",
+                              c.tier === "free"
+                                ? "Does the evidence explicitly authorize this free plan for the proposed Testnet distribution? Standard free use is noncommercial."
+                                : "Authorize capped per-use service for this model with unknown funding?",
                             ))
                         )
                           run(() =>
                             api("admin/verification/" + c.id + "/review", {
                               decision,
                               model: c.model,
+                              tier: c.tier ?? undefined,
                               revision: c.revision,
                               control,
                               fundingException: decision === "APPROVED",
