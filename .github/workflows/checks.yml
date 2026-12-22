@@ -15,16 +15,19 @@ jobs:
       - run: rustup target add wasm32v1-none && pnpm test:contract && pnpm build:contract
       - run: pnpm exec playwright install --with-deps chromium
       - run: |
+          export ENABLE_GENERIC_ADAPTERS=true
           pnpm exec tsx scripts/controlled.ts &
           LISTING_FIXTURES=true pnpm api &
           pnpm worker &
           pnpm exec next start apps/web &
           curl --retry 15 --retry-connrefused -fsS http://127.0.0.1:4000/health/ready
           pnpm exec tsx scripts/verification.ts
+          pnpm exec tsx scripts/trust-integration.ts
           pnpm test:wallet
           pnpm demo
           pnpm test:security
           pnpm test:failures && pnpm test:ambiguity
+          pnpm exec tsx scripts/weather-integration.ts
           pnpm test:e2e
           pnpm reconcile
       - run: docker build --target backend -f infra/Dockerfile . && docker build --target frontend -f infra/Dockerfile .
