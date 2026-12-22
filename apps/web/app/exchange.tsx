@@ -29,6 +29,11 @@ import {
   KeyRound,
 } from "lucide-react";
 import { budget } from "../../../packages/shared/core";
+import {
+  weather,
+  weatherPath,
+  weatherCost,
+} from "../../../packages/shared/service";
 import Brand from "./brand";
 
 const fmt = (v: any = 0) => {
@@ -183,8 +188,14 @@ function ModelPicker({
       </button>
       {current && (
         <p className="rate">
-          Reference per 1M tokens · {fmt(current.input_rate)} in /{" "}
-          {fmt(current.output_rate)} out
+          {model === weather ? (
+            fmt(weatherCost) + " USD per weather request"
+          ) : (
+            <>
+              Reference per 1M tokens · {fmt(current.input_rate)} in /{" "}
+              {fmt(current.output_rate)} out
+            </>
+          )}
         </p>
       )}
       <dialog
@@ -220,7 +231,14 @@ function ModelPicker({
             <span>
               {m.model}
               <span className="subtext">
-                {fmt(m.input_rate)} in / {fmt(m.output_rate)} out per 1M tokens
+                {m.model === weather ? (
+                  fmt(weatherCost) + " USD per request"
+                ) : (
+                  <>
+                    {fmt(m.input_rate)} in / {fmt(m.output_rate)} out per 1M
+                    tokens
+                  </>
+                )}
               </span>
             </span>
             {model === m.model ? <Check /> : <ChevronRight />}
@@ -273,6 +291,10 @@ export default function Exchange({ page }: { page: string }) {
     [existing, E] = useState("New key"),
     [allocation, J] = useState(""),
     [label, Label] = useState(""),
+    [probeBudget, setProbeBudget] = useState("0.01"),
+    [monitorBudget, setMonitorBudget] = useState("0"),
+    [probeMessage, probeStatus] = useState(""),
+    [support, supportStatus] = useState(""),
     [sellerProvider, SellerProvider] = useState("controlled-demo"),
     [credential, setCredential] = useState<any>(),
     [rotation, setRotation] = useState(""),
@@ -354,6 +376,12 @@ export default function Exchange({ page }: { page: string }) {
           "requests",
           "seller/pools",
           "seller/offers",
+          "seller/trust",
+          "seller/probes",
+          "providers/requests",
+          ...(page === "Admin" && user.reviewer
+            ? ["admin/verification/reviews"]
+            : []),
           "seller/earnings",
           "payment-wallets",
           ...(page === "Admin" && user.admin ? ["admin/reconcile"] : []),
@@ -463,6 +491,47 @@ export default function Exchange({ page }: { page: string }) {
     U(null);
     J("");
     M(false);
+  }
+  async function probe(
+    id: string,
+    model: string,
+    revision: number,
+    monitor = "0",
+  ) {
+    probeStatus("Waiting for verification…");
+    try {
+      const job = await api("seller/credentials/" + id + "/verify", {
+        model,
+        consent: true,
+        async: true,
+        budget: atomic(probeBudget),
+        monitor: atomic(monitor),
+        expectedCredentialRevision: revision,
+      });
+      for (let i = 0; i < 90; i++) {
+        const result = await api(job.poll);
+        if (result.status === "VERIFIED") {
+          probeStatus("");
+          return result;
+        }
+        if (result.status === "FAILED")
+          throw Error(
+            result.reason?.replaceAll("_", " ") || "Verification failed",
+          );
+        probeStatus(
+          result.status === "QUEUED"
+            ? "Waiting for the verification worker…"
+            : "Checking model and usage…",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      throw Error(
+        "Verification is still pending. Check Portfolio for updates.",
+      );
+    } catch (e: any) {
+      probeStatus(e.message);
+      throw e;
+    }
   }
   async function configure() {
     const p = await api("route-profiles", { ...policy, mode: "both" });
@@ -745,6 +814,29 @@ export default function Exchange({ page }: { page: string }) {
       <button onClick={() => S("")}>Hide key</button>
     </section>
   );
+  const proposals = (reviews: any) =>
+    reviews?.proposals?.map((item: any) => (
+      <article key={item.id}>
+        <b>
+          {item.provider} · lower check ceiling to {fmt(item.max_probe)} USD
+        </b>
+        <p>
+          Review {item.evidence_ref} · version {item.base_version}
+        </p>
+        <button
+          disabled={item.proposer === user?.id}
+          onClick={() =>
+            run(() =>
+              api("admin/providers/" + item.provider + "/config-versions", {
+                approve: item.id,
+              }),
+            )
+          }
+        >
+          Approve and require fresh verification
+        </button>
+      </article>
+    ));
   return (
     <main className="exchange">
       <header>
@@ -927,6 +1019,19 @@ export default function Exchange({ page }: { page: string }) {
                     aria-pressed={bulk === !!i}
                     className={bulk === !!i ? "selected" : ""}
                     onClick={() => {
+                      if (
+                        i &&
+                        !data.offers.some(
+                          (o: any) => o.bulk && o.model === model,
+                        )
+                      ) {
+                        const next = data.offers.find((o: any) => o.bulk);
+                        if (next) {
+                          A(next.model);
+                          F("");
+                          O("PRICE");
+                        }
+                      }
                       T(!!i);
                       U(null);
                     }}
@@ -1099,7 +1204,12 @@ export default function Exchange({ page }: { page: string }) {
               {secretBox}
               {profile && (
                 <>
-                  <Clip value={origin + "/v1/chat/completions"} />
+                  <Clip
+                    value={
+                      origin +
+                      (model === weather ? weatherPath : "/v1/chat/completions")
+                    }
+                  />
                   <Clip value={profile} />
                   <Clip
                     value={
@@ -1127,7 +1237,22 @@ export default function Exchange({ page }: { page: string }) {
                 </div>
                 {best ? (
                   <>
-                    <p>{best.verification} · Seller confirmed at quote time</p>
+                    <p>
+                      {best.verification} · {best.grade?.replaceAll("_", " ")} ·
+                      Seller confirmed at quote time
+                    </p>
+                    {best.trust && (
+                      <p>
+                        Trust {best.trust.score}/100 ·{" "}
+                        {best.trust.newSeller
+                          ? "New seller"
+                          : best.trust.samples + " classified requests"}{" "}
+                        · Checked {time(best.verified_at)} ·{" "}
+                        {best.grade === "CAPACITY_VERIFIED"
+                          ? "Isolated sandbox quota"
+                          : "Per request only · capacity unconfirmed"}
+                      </p>
+                    )}
                     <div className="estimate">
                       <div className="line">
                         <span className="supplier">
@@ -1146,7 +1271,9 @@ export default function Exchange({ page }: { page: string }) {
                       <p>
                         {bulk
                           ? fmt(units) + " reference units"
-                          : "128 input + 128 output tokens"}{" "}
+                          : model === weather
+                            ? "One weather lookup"
+                            : "128 input + 128 output tokens"}{" "}
                         · Fee {fmt(best.fee)} USDC
                       </p>
                     </div>
@@ -1233,7 +1360,10 @@ export default function Exchange({ page }: { page: string }) {
                       <span className="avatar">
                         {o.label.slice(0, 1).toUpperCase()}
                       </span>
-                      {o.label} <small>{o.verification}</small>
+                      {o.label}{" "}
+                      <small>
+                        {o.verification} · {o.trust?.score}/100
+                      </small>
                     </span>
                     <span>
                       {o.available === null ? "Unknown" : fmt(o.available)}
@@ -1308,6 +1438,95 @@ export default function Exchange({ page }: { page: string }) {
                 Use a dedicated, restricted inference key. Never enter an
                 administrator or wallet secret.
               </p>
+              <details>
+                <summary>Request provider support</summary>
+                {data["providers/requests"]?.map((r: any) => (
+                  <p key={r.id}>
+                    {r.name} · {r.status} {r.reason}
+                  </p>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const fields = new FormData(e.currentTarget);
+                    run(async () => {
+                      try {
+                        const f = fields.get("spec") as File;
+                        if (f.size > 65536)
+                          throw Error("Choose a JSON file up to 64 KiB");
+                        fields.delete("spec");
+                        const v = await api("providers/requests", {
+                          ...Object.fromEntries(fields),
+                          permission: fields.get("permission") || undefined,
+                          spec: f.size ? await f.text() : undefined,
+                        });
+                        supportStatus(
+                          "Request " + short(v.id) + " · " + v.status,
+                        );
+                      } catch (error: any) {
+                        supportStatus(error.message);
+                      }
+                    });
+                  }}
+                >
+                  <label>
+                    Category
+                    <select name="category">
+                      {["LLM", "Data", "Search", "RPC", "Media", "Other"].map(
+                        (x) => (
+                          <option key={x}>{x}</option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    Provider name
+                    <input name="name" required maxLength={80} />
+                  </label>
+                  <label>
+                    Public documentation URL
+                    <input
+                      name="docs"
+                      type="url"
+                      placeholder="https://"
+                      required
+                    />
+                  </label>
+                  <label>
+                    Public pricing URL
+                    <input
+                      name="pricing"
+                      type="url"
+                      placeholder="https://"
+                      required
+                    />
+                  </label>
+                  <label>
+                    Meter
+                    <select name="meter">
+                      <option>request</option>
+                      <option>tokens</option>
+                    </select>
+                  </label>
+                  <label>
+                    Permission record ID
+                    <input
+                      name="permission"
+                      placeholder="Required with a specification"
+                    />
+                  </label>
+                  <label>
+                    Optional OpenAPI 3 JSON · read-only operations
+                    <input name="spec" type="file" accept=".json" />
+                  </label>
+                  <p>
+                    Use public links without keys or query parameters. Review
+                    does not activate a provider.
+                  </p>
+                  <button>Submit for review</button>
+                  <p role="status">{support}</p>
+                </form>
+              </details>
               <Field
                 label="Provider"
                 options={(data.registry || []).map((id: string) => ({
@@ -1409,16 +1628,33 @@ export default function Exchange({ page }: { page: string }) {
                     {sellerProvider === "openrouter"
                       ? "This probe and subsequent calls can spend real provider credits, even on Testnet."
                       : "Sandbox quota is metered independently."}{" "}
-                    Probe limit 16 output tokens.
+                    {sellerModel === weather
+                      ? "One sandbox weather lookup."
+                      : "Probe limit 16 output tokens."}{" "}
+                    Verification uses the seller’s provider allowance. Enter 0
+                    for monitoring to allow only one check.
                   </p>
+                  <Field
+                    label="Maximum per check · reference USD"
+                    value={probeBudget}
+                    set={setProbeBudget}
+                  />
+                  <Field
+                    label="Additional monitoring budget · next 24 hours"
+                    value={monitorBudget}
+                    set={setMonitorBudget}
+                  />
+                  <p role="status">{probeMessage}</p>
                   <button
-                    disabled={!sellerModel}
+                    disabled={!sellerModel || atomic(probeBudget) === "0"}
                     onClick={() =>
                       run(async () => {
                         setProof(null);
-                        const v = await api(
-                          "seller/credentials/" + credential.id + "/verify",
-                          { model: sellerModel, consent: true },
+                        const v = await probe(
+                          credential.id,
+                          sellerModel,
+                          credential.revision,
+                          monitorBudget,
                         );
                         setProof(v);
                         if (!v.eligibility.bulk) Modes("Per use only");
@@ -1432,12 +1668,50 @@ export default function Exchange({ page }: { page: string }) {
                       <b>
                         {proof.model} · {proof.status}
                       </b>
+                      {proof.grade && (
+                        <p>
+                          Evidence grade {proof.grade.replaceAll("_", " ")} ·
+                          checked {time(proof.observed)}
+                        </p>
+                      )}
+                      {proof.checks && (
+                        <>
+                          <p>
+                            Trust score {proof.score ?? "pending"} ·{" "}
+                            {proof.checks.trust?.newSeller
+                              ? "New seller"
+                              : proof.checks.trust?.samples +
+                                " classified requests"}
+                          </p>
+                          {Object.entries(proof.checks)
+                            .filter(
+                              ([k, v]) =>
+                                typeof v === "string" && k !== "review",
+                            )
+                            .map(([k, v]) => (
+                              <div key={k} className="line">
+                                <span>{k}</span>
+                                <b>{String(v).replaceAll("_", " ")}</b>
+                              </div>
+                            ))}
+                          <p>
+                            Evidence expires {time(proof.snapshot_expires)} ·
+                            Check cost {fmt(proof.charged)} reference USD
+                          </p>
+                        </>
+                      )}
                       {proof.details && (
                         <p>
-                          Provider reference per million tokens ·{" "}
-                          {fmt(proof.details.input_rate)} in /{" "}
-                          {fmt(proof.details.output_rate)} out ·{" "}
-                          {time(proof.observed)}
+                          {proof.model === weather ? (
+                            fmt(weatherCost) + " USD per request"
+                          ) : (
+                            <>
+                              Provider reference per million tokens ·{" "}
+                              {fmt(proof.details.input_rate)} in /{" "}
+                              {fmt(proof.details.output_rate)} out
+                            </>
+                          )}{" "}
+                          · {time(proof.observed)}
                           <br />
                           Funding {proof.details.funding} · Isolation{" "}
                           {proof.details.isolation}
@@ -1452,8 +1726,12 @@ export default function Exchange({ page }: { page: string }) {
                       {!proof.eligibility.x402 && (
                         <>
                           <p>
-                            Provide permission evidence to the operator for
-                            credential {credential.id}.
+                            {proof.eligibility.reasons.includes(
+                              "REVERIFY_REQUIRED",
+                            )
+                              ? "Review updated. Verify the model again."
+                              : "Send the operator control and resale evidence for credential " +
+                                credential.id}
                           </p>
                           <button
                             onClick={() =>
@@ -1616,6 +1894,13 @@ export default function Exchange({ page }: { page: string }) {
                             : "Cancel listing"}
                         </button>
                       </div>
+                      {o.trust && (
+                        <p>
+                          {o.trust.grade.replaceAll("_", " ")} · {o.trust.score}
+                          /100 · {o.trust.samples} classified requests ·{" "}
+                          {time(o.verified_at)}
+                        </p>
+                      )}
                       <Meter
                         remaining={o.available}
                         total={String(
@@ -1722,16 +2007,17 @@ export default function Exchange({ page }: { page: string }) {
                           <button
                             onClick={() =>
                               confirm(
-                                "Run another metered verification probe? This may use real credits.",
+                                "Authorize one check up to " +
+                                  probeBudget +
+                                  " reference USD? This replaces monitoring consent.",
                               ) &&
                               run(async () => {
-                                await api(
-                                  "seller/credentials/" +
-                                    data["seller/pools"].find(
-                                      (p: any) => p.id === o.pool,
-                                    ).credential +
-                                    "/verify",
-                                  { model: o.model, consent: true },
+                                await probe(
+                                  data["seller/pools"].find(
+                                    (p: any) => p.id === o.pool,
+                                  ).credential,
+                                  o.model,
+                                  o.revision,
                                 );
                                 N("Model verified");
                               })
@@ -1776,14 +2062,127 @@ export default function Exchange({ page }: { page: string }) {
         ) : page === "Admin" ? (
           user.admin ? (
             <section className="panel">
+              <h2>Provider reviews</h2>
+              <details>
+                <summary>Provider configuration</summary>
+                {data.capabilities.map((v: any) => (
+                  <article key={v.id}>
+                    {v.id} · version {v.config_version} · maximum{" "}
+                    {fmt(v.capabilities.maxProbeAtomic || 100000)} USD
+                    <button
+                      onClick={() => {
+                        const amount = window.prompt(
+                          "New lower maximum in USD",
+                        );
+                        const evidence =
+                          amount && window.prompt("Policy record ID");
+                        if (evidence)
+                          run(() =>
+                            api(
+                              "admin/providers/" + v.id + "/config-versions",
+                              {
+                                maxProbeAtomic: Number(atomic(amount!)),
+                                evidence,
+                              },
+                            ),
+                          );
+                      }}
+                    >
+                      Propose lower check ceiling
+                    </button>
+                  </article>
+                ))}
+                {proposals(data["admin/reconcile"].reviews)}
+              </details>
+              {data["admin/reconcile"].reviews.alerts?.map((r: any) => (
+                <p role="alert" key={r.issue}>
+                  {r.issue} · {r.affected}
+                </p>
+              ))}
+              <details>
+                <summary>Failed checks in the last 24 hours</summary>
+                {data["admin/reconcile"].reviews.failures?.map((r: any) => (
+                  <p key={r.provider + "-" + r.reason}>
+                    {r.provider} · {r.reason || "Unclassified"} · {r.failures}
+                  </p>
+                ))}
+              </details>
+              {data["admin/reconcile"].reviews.queue.map((r: any) => (
+                <p key={r.status}>
+                  {r.jobs} {r.status} · oldest {time(r.oldest)}
+                </p>
+              ))}
+              {data["admin/reconcile"].reviews.spend.map((r: any) => (
+                <p key={r.provider}>
+                  {r.provider} · 24h probe usage {fmt(r.charged || 0)} ·{" "}
+                  {r.uncertain} unconfirmed · {Number(r.seconds).toFixed(1)}{" "}
+                  seconds average
+                </p>
+              ))}
+              {["submissions", "incidents"].map((kind) => (
+                <section key={kind}>
+                  <h3>{kind}</h3>
+                  {data["admin/reconcile"].reviews[kind].map((item: any) => (
+                    <article key={item.id}>
+                      <b>
+                        {item.name || item.offer} · {item.status || item.reason}
+                      </b>
+                      <p>
+                        {item.category} {item.docs} {item.pricing}{" "}
+                        {item.permission_ref} {item.meter}
+                      </p>
+                      {item.candidates?.operations.map((op: any) => (
+                        <p key={op.id}>
+                          {op.method} {item.candidates.origin}
+                          {op.path} · {op.id}
+                        </p>
+                      ))}
+                      {(!item.status || item.status === "PENDING") &&
+                        ["REVIEWED", "DECLINED"].map((status) => (
+                          <button
+                            key={status}
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Record review findings (at least 8 characters)",
+                              );
+                              if (reason)
+                                run(() =>
+                                  api("admin/" + kind + "/" + item.id, {
+                                    status,
+                                    reason,
+                                  }),
+                                );
+                            }}
+                          >
+                            {status}
+                          </button>
+                        ))}
+                    </article>
+                  ))}
+                </section>
+              ))}
+              <details>
+                <summary>Stale offers and review history</summary>
+                {data["admin/reconcile"].reviews.stale.map((o: any) => (
+                  <p key={o.id}>
+                    {o.label} · {o.reason || "Refresh evidence"}
+                  </p>
+                ))}
+                {data["admin/reconcile"].reviews.decisions.map((v: any) => (
+                  <p key={v.id}>
+                    {v.model} · {v.decision} · {time(v.created)} ·{" "}
+                    {v.evidence_ref}
+                  </p>
+                ))}
+              </details>
               <h2>Reconciliation</h2>
               {data["admin/reconcile"].verification?.map((c: any) => (
-                <article key={c.id}>
+                <article key={c.id + c.model}>
                   <b>
                     {c.provider} · {c.permission}
                   </b>
                   <p>
-                    {c.id} · {c.status}
+                    {c.id} · {c.model} · {c.status}
                   </p>
                   {["APPROVED", "REJECTED"].map((decision) => (
                     <button
@@ -1792,10 +2191,24 @@ export default function Exchange({ page }: { page: string }) {
                         const evidence = window.prompt(
                           "Enter the operator review record ID for resale and funding policy. Decisions expire in 30 days.",
                         );
-                        if (evidence)
+                        const control =
+                          evidence &&
+                          window.prompt("Account control evidence ID");
+                        if (
+                          control &&
+                          evidence &&
+                          (decision === "REJECTED" ||
+                            confirm(
+                              "Authorize capped per-use service for this model with unknown funding?",
+                            ))
+                        )
                           run(() =>
                             api("admin/verification/" + c.id + "/review", {
                               decision,
+                              model: c.model,
+                              revision: c.revision,
+                              control,
+                              fundingException: decision === "APPROVED",
                               evidence,
                               expires: new Date(Date.now() + 30 * 86400000),
                             }),
@@ -1859,12 +2272,99 @@ export default function Exchange({ page }: { page: string }) {
                 )}
               </pre>
             </section>
+          ) : user.reviewer ? (
+            <section className="panel">
+              <h2>Pending configuration reviews</h2>
+              {proposals(data["admin/verification/reviews"])}
+            </section>
           ) : (
             <p>Access denied</p>
           )
         ) : (
           <div className="grid">
             <div>
+              {data["seller/trust"]?.length > 0 && (
+                <section className="panel">
+                  <h2>Verification history</h2>
+                  {data["seller/trust"].map((r: any) => (
+                    <article key={r.id}>
+                      <b>
+                        {r.model} ·{" "}
+                        {r.reason ||
+                          (Date.parse(r.expires) < Date.now()
+                            ? "Expired"
+                            : r.grade || r.status)}
+                      </b>
+                      <p>
+                        Last check {time(r.created)} · Balance{" "}
+                        {r.balance == null
+                          ? "unknown"
+                          : fmt(r.balance) + " sandbox units"}{" "}
+                        · Allowance{" "}
+                        {r.allowance == null ? "unknown" : fmt(r.allowance)}
+                      </p>
+                      {r.checks?.trust && (
+                        <details>
+                          <summary>
+                            Score at verification · {r.score}/100
+                          </summary>
+                          {Object.entries(r.checks.trust.components).map(
+                            ([k, v]) => (
+                              <p key={k}>
+                                {k} · {String(v)}
+                              </p>
+                            ),
+                          )}
+                        </details>
+                      )}
+                      {Number(r.monitoring) > 0 && (
+                        <p>
+                          Monitoring budget left {fmt(r.monitoring)}{" "}
+                          <button
+                            onClick={() =>
+                              run(() =>
+                                api("seller/monitoring/revoke", {
+                                  credential: r.credential,
+                                  model: r.model,
+                                }),
+                              )
+                            }
+                          >
+                            Stop monitoring
+                          </button>
+                        </p>
+                      )}
+                      <button
+                        onClick={() =>
+                          confirm(
+                            "Authorize one new check up to " +
+                              probeBudget +
+                              " reference USD and replace monitoring consent?",
+                          ) &&
+                          run(() => probe(r.credential, r.model, r.revision))
+                        }
+                      >
+                        Reverify
+                      </button>
+                    </article>
+                  ))}
+                  <p role="status">{probeMessage}</p>
+                  <details>
+                    <summary>Probe costs</summary>
+                    {data["seller/probes"].map((r: any, i: number) => (
+                      <p key={i}>
+                        {time(r.created)} · {r.model} · {r.status} ·{" "}
+                        {r.charged
+                          ? fmt(r.charged)
+                          : r.dispatched
+                            ? "Unknown"
+                            : "No dispatch"}{" "}
+                        / {fmt(r.budget)} reference USD
+                      </p>
+                    ))}
+                  </details>
+                </section>
+              )}
               <section className="panel">
                 <h2>
                   <KeyRound /> API keys
