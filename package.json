@@ -18,6 +18,7 @@
     "stellar:deploy:testnet": "tsx scripts/deploy.ts",
     "agent": "tsx scripts/agent.ts",
     "test:e2e": "tsx scripts/browser.ts",
+    "test:trust:testnet": "node --env-file=.env.testnet --import tsx scripts/testnet-trust.ts",
     "test:verification": "tsx scripts/verification.ts",
     "test:security": "tsx scripts/security.ts",
     "test:failures": "tsx scripts/failures.ts",
