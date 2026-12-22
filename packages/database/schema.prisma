@@ -469,6 +469,7 @@ model users {
 }
 
 model authorization_reviews {
+  subscription_tier String?
   id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   credential        String?      @db.Uuid
   reviewer          String?      @db.Uuid

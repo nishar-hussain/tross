@@ -18,6 +18,13 @@ await pool.query(
       new URL("./migrations/20261221_listings/migration.sql", import.meta.url),
       "utf8",
     ) +
+    readFileSync(
+      new URL(
+        "./migrations/20261223_elevenlabs/migration.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ) +
     ";commit",
 );
 await pool.query(
