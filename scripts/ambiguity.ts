@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 assert(demo);
 const buyer = await actor("Buyer");
-const { offer, seller } = await list("Atlas", 500, "1000000", "QA unknown");
+const { offer, seller } = await list(
+  "AmbiguitySeller",
+  500,
+  "1000000",
+  "QA unknown",
+);
 const { key } = await buyer("/keys", {});
 const id = crypto.randomUUID();
 async function request(q?: string) {

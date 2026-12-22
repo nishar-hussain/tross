@@ -32,7 +32,7 @@ await db.rows(
   wallet,
 );
 assert.notEqual((await auth("verify", old)).status, 200);
-const { seller, offer } = await list("Atlas", 7000);
+const { seller, offer } = await list("SecuritySeller", 7000);
 const buyer = await actor("Buyer");
 const { key, id } = await buyer("/keys", {
   scopes: { models: ["demo-chat-v1"] },

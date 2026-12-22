@@ -7,7 +7,7 @@ assert(demo);
 const buyer = await actor("Buyer");
 const { key } = await buyer("/keys", {});
 const tests: any[] = [];
-for (const name of ["Atlas", "Nova"]) {
+for (const name of ["FailuresSeller", "Nova"]) {
   const { offer, seller } = await list(
     name,
     600,
