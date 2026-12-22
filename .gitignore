@@ -9,3 +9,5 @@ test_snapshots/
 playwright-report/
 test-results/
 packages/database/generated/
+
+/speech.mp3
