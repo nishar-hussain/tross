@@ -36,6 +36,7 @@ export async function session(req: Request) {
   return {
     ...u,
     admin: u.wallet === env.ADMIN_ADDRESS,
+    reviewer: u.wallet === env.REVIEWER_ADDRESS,
   };
 }
 export async function login(res: Response, wallet: string) {
