@@ -54,7 +54,12 @@ export function reveal(c: any) {
     c.secret,
     c.id + c.owner + c.provider + ":v" + c.revision,
   );
-  check(fingerprint(secret) === c.identity, 503, "CREDENTIAL_UNAVAILABLE");
+  check(
+    fingerprint(c.provider + ":" + secret) === c.identity ||
+      fingerprint(secret) === c.identity,
+    503,
+    "CREDENTIAL_UNAVAILABLE",
+  );
   return secret;
 }
 export async function execute(o: any, messages: any[], max: number) {
