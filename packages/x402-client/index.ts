@@ -1,3 +1,4 @@
+import { weatherPath, weatherInput } from "../shared/service.ts";
 import type { ClientStellarSigner } from "@x402/stellar";
 import {
   decodePaymentRequiredHeader,
@@ -17,7 +18,15 @@ type Options = {
 export function createExchangeClient(opts: Options) {
   let remaining = BigInt(opts.budgetAtomic);
   return {
-    async chat(body: unknown, allocation?: string, idem = crypto.randomUUID()) {
+    weather(input: unknown, idem = crypto.randomUUID()) {
+      return this.chat(weatherInput.parse(input), undefined, idem, true);
+    },
+    async chat(
+      body: unknown,
+      allocation?: string,
+      idem = crypto.randomUUID(),
+      dataOperation = false,
+    ) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         Authorization: "Bearer " + opts.apiKey,
@@ -27,7 +36,8 @@ export function createExchangeClient(opts: Options) {
       if (opts.profile) headers["X-Route-Profile-ID"] = opts.profile;
       if (opts.signer) headers["X-Payer"] = opts.signer.address;
       if (allocation) headers["X-Allocation-ID"] = allocation;
-      const url = opts.baseURL + "/v1/chat/completions",
+      const url =
+          opts.baseURL + (dataOperation ? weatherPath : "/v1/chat/completions"),
         content = JSON.stringify(body);
       const send = () =>
         fetch(url, {

@@ -1,3 +1,4 @@
+import { weather } from "../packages/shared/service.ts";
 import { createExchangeClient } from "../packages/x402-client/index.ts";
 import { createEd25519Signer } from "@x402/stellar";
 const e = process.env;
@@ -16,13 +17,16 @@ const client = createExchangeClient({
   maxPaymentAtomic: e.MAX_ATOMIC || "100000",
   budgetAtomic: e.BUDGET_ATOMIC || "100000",
 });
-const result = await client.chat(
-  {
-    model: e.EXCHANGE_MODEL,
-    messages: [{ role: "user", content: "Hello Tross" }],
-    max_tokens: 128,
-    stream: false,
-  },
-  e.ALLOCATION_ID,
-);
+const result =
+  e.EXCHANGE_MODEL === weather
+    ? await client.weather({ city: "Mumbai" })
+    : await client.chat(
+        {
+          model: e.EXCHANGE_MODEL,
+          messages: [{ role: "user", content: "Hello Tross" }],
+          max_tokens: 128,
+          stream: false,
+        },
+        e.ALLOCATION_ID,
+      );
 console.log(result.exchange);
