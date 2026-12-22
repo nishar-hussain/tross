@@ -42,8 +42,18 @@ try {
   await login("BrowserSeller");
   await page.getByRole("link", { name: "Sell", exact: true }).click();
   await page.getByLabel("Public listing name").fill("Browser QA");
+  const keyField = page.getByLabel("Dedicated provider key");
+  await keyField.fill("bad");
+  await page.getByText(/Paste the complete API key/).waitFor();
+  await keyField.fill("invalid-test-credential");
+  await page.getByText(/Confirm permission using/).waitFor();
   await page.getByRole("checkbox").check();
-  await page.getByLabel("Dedicated provider key").fill(controlledKey());
+  await btn("Validate and save encrypted key").click();
+  await page
+    .locator("#key-feedback [role=alert]")
+    .filter({ hasText: /provider rejected/i })
+    .waitFor();
+  await keyField.fill("  " + controlledKey() + "  ");
   await btn("Validate and save encrypted key").click();
   await page.getByLabel("Model to verify").selectOption("demo-chat-v1");
   await btn("Verify model").click();
