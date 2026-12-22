@@ -6,7 +6,7 @@ import { trustScore } from "../../packages/shared/trust.ts";
 import { z } from "zod";
 export const historySQL = (owner: string, model: string) =>
   `select count(*)::int samples,count(*) filter(where outcome='SUCCEEDED')::int successes from (select outcome from classified_outcomes where seller=${owner} and model=${model} and created>now()-interval '30 days' order by created desc limit 100) recent`;
-export async function trust(d: DB, c: any, model: string) {
+export async function trust(d: DB, c: any, model: string, tier?: string) {
   const { samples, successes } = await d.one(
     historySQL("$1", "$2"),
     c.owner,
@@ -16,7 +16,7 @@ export async function trust(d: DB, c: any, model: string) {
   const review = controlled
     ? null
     : await d.one(
-        "select id,decision,expires,control_ref,funding_exception from authorization_reviews where credential=$1 and revision=$2 and model=$3 and policy_version=$4 and config_version=$5 order by created desc limit 1",
+        "select id,decision,expires,control_ref,funding_exception,subscription_tier from authorization_reviews where credential=$1 and revision=$2 and model=$3 and policy_version=$4 and config_version=$5 order by created desc limit 1",
         c.id,
         c.revision,
         model,
@@ -27,6 +27,8 @@ export async function trust(d: DB, c: any, model: string) {
     controlled ||
     Boolean(
       review?.decision === "APPROVED" &&
+      (c.provider !== "elevenlabs" ||
+        (!!tier && review.subscription_tier === tier)) &&
       review.expires > new Date() &&
       review.control_ref &&
       review.funding_exception,
