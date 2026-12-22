@@ -1,4 +1,4 @@
-import { weather } from "../../packages/shared/service.ts";
+import { weather, speech, characters } from "../../packages/shared/service.ts";
 import { trust } from "./trust.ts";
 import { units } from "../../packages/shared/core.ts";
 import { estimate } from "../../packages/providers/index.ts";
@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db, transaction, env } from "../../packages/database/index.ts";
 import { seal, reveal } from "../../packages/providers/index.ts";
 import {
+  readSpeechCredits,
   inspect,
   paid,
   chatCall,
@@ -32,11 +33,36 @@ const cap = (p: string, n: string) =>
           BigInt(atomic.parse(env.PILOT_CAP_ATOMIC || "10000000")),
         ].reduce((a, b) => (a < b ? a : b)),
       );
+const providerKey = z.string().regex(/^[!-~]{12,512}$/);
+export async function checkCredits(owner: string, body: unknown) {
+  const input = z
+    .union([
+      z.strictObject({ secret: providerKey }),
+      z.strictObject({ credential: uuid }),
+    ])
+    .parse(body);
+  check(
+    enabled("elevenlabs") &&
+      (await db.one(
+        "select id from providers where id='elevenlabs' and enabled",
+      )),
+    403,
+    "PROVIDER_DISABLED",
+  );
+  if ("secret" in input) return readSpeechCredits(input.secret);
+  const saved = await db.one(
+    "select * from credentials where id=$1 and owner=$2 and provider='elevenlabs' and status='VERIFIED'",
+    input.credential,
+    owner,
+  );
+  check(saved, 404, "CREDENTIAL_NOT_FOUND");
+  return readSpeechCredits(reveal(saved));
+}
 export async function draft(owner: string, body: any, replace?: string) {
   const { provider, secret } = z
     .strictObject({
-      provider: z.enum([sandbox, "openrouter"]),
-      secret: z.string().regex(/^[!-~]{12,512}$/),
+      provider: z.enum([sandbox, "openrouter", "elevenlabs"]),
+      secret: providerKey,
       attest: z.literal(true),
     })
     .parse(body);
@@ -116,6 +142,8 @@ export async function draft(owner: string, body: any, replace?: string) {
         await db.one("select revision from credentials where id=$1", id)
       ).revision,
       models: meta.models,
+      remainingCharacters:
+        "remainingCharacters" in meta ? meta.remainingCharacters : undefined,
       allowance: meta.remaining,
       balance: meta.balance,
       maximum: cap(provider, meta.remaining),
@@ -161,6 +189,8 @@ export async function draft(owner: string, body: any, replace?: string) {
     revision: (await db.one("select revision from credentials where id=$1", id))
       .revision,
     models: meta.models,
+    remainingCharacters:
+      "remainingCharacters" in meta ? meta.remainingCharacters : undefined,
     allowance: meta.remaining,
     balance: meta.balance,
     maximum: cap(provider, meta.remaining),
@@ -182,7 +212,7 @@ export async function evidence(
     runId && uuid.parse(runId),
   );
   check(row, 404, "VERIFY_FIRST");
-  const assessment = await trust(db, row, row.model);
+  const assessment = await trust(db, row, row.model, row.details?.tier);
   const blocked = await db.one(
     "select 1 from offers o join supply_pools p on p.id=o.pool left join offer_health h on h.offer=o.id where p.credential=$1 and o.model=$2 and o.status<>'ARCHIVED' and (o.reason is not null or h.blocked>now() or exists(select 1 from integrity_incidents i where i.offer=o.id and i.resolved is null))",
     id,
@@ -430,16 +460,22 @@ export async function processProbe(target?: string) {
       {
         role: "user",
         content:
-          model === weather
-            ? ["Mumbai", "Jakarta", "Kuala Lumpur"][
-                Math.floor(Math.random() * 3)
-              ]
-            : ["Reply OK", "Say hello", "Reply with yes"][
-                Math.floor(Math.random() * 3)
-              ],
+          model === speech
+            ? "Hello Tross"
+            : model === weather
+              ? ["Mumbai", "Jakarta", "Kuala Lumpur"][
+                  Math.floor(Math.random() * 3)
+                ]
+              : ["Reply OK", "Say hello", "Reply with yes"][
+                  Math.floor(Math.random() * 3)
+                ],
       },
     ];
-    const bound = units(m, estimate(prompt), 16);
+    const bound = units(
+      m,
+      model === speech ? characters(prompt[0].content) : estimate(prompt),
+      16,
+    );
     check(
       bound <= BigInt(run.budget) &&
         bound <= BigInt(c.capabilities.maxProbeAtomic || 100000) &&
@@ -502,6 +538,17 @@ export async function processProbe(target?: string) {
       422,
       "QUOTA_EXHAUSTED",
     );
+    const tier = "tier" in after ? after.tier : undefined;
+    check(
+      tier === ("tier" in meta ? meta.tier : undefined),
+      409,
+      "SUBSCRIPTION_CHANGED",
+    );
+    const funding = controlled
+      ? "SANDBOX"
+      : tier === "free"
+        ? "FREE_PLAN"
+        : "UNKNOWN";
     const current = paid(after.models, model);
     check(
       current.input_rate === m.input_rate &&
@@ -546,14 +593,19 @@ export async function processProbe(target?: string) {
         controlled ? "PLATFORM_CONTROLLED" : "PROVIDER_API",
         {
           ...m,
+          tier,
+          remainingCharacters:
+            "remainingCharacters" in after
+              ? after.remainingCharacters
+              : undefined,
           allowance: after.remaining,
           balance: after.balance,
-          funding: controlled ? "SANDBOX" : "UNKNOWN",
+          funding,
           isolation: controlled ? "CONTROLLED" : "UNKNOWN",
         },
         ttl,
       );
-      const decision = await trust(d, c, model);
+      const decision = await trust(d, c, model, tier);
       await d.rows(
         "insert into verification_snapshots(run,credential,revision,model,grade,checks,expires,score) values($1,$2,$3,$4,$5,$6,least(now()+make_interval(secs=>$7),$8::timestamptz),$9)",
         run.id,
@@ -567,7 +619,7 @@ export async function processProbe(target?: string) {
           pricing: "PASS",
           provider: "PASS",
           health: "PASS",
-          funding: controlled ? "SANDBOX" : "UNKNOWN",
+          funding,
           balance: controlled ? "SANDBOX_QUOTA" : "UNKNOWN",
           isolation: controlled ? "PASS" : "UNKNOWN",
           authorization: decision.authorized ? "PASS" : "UNKNOWN",
@@ -681,6 +733,7 @@ export async function refresh() {
       const m = meta.models.find((m) => m.model === r.model);
       if (
         !m ||
+        ("tier" in meta && meta.tier !== r.details.tier) ||
         m.request_rate !== r.details.request_rate ||
         m.input_rate !== r.details.input_rate ||
         m.output_rate !== r.details.output_rate
