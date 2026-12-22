@@ -97,7 +97,7 @@ async function run(j: any) {
   });
 }
 import { reconcileListing } from "../api/listings.ts";
-import { refresh } from "../api/verification.ts";
+import { refresh, processProbe } from "../api/verification.ts";
 let nextTreasury = 0;
 async function sweep() {
   if (Date.now() > nextTreasury) {
@@ -262,6 +262,19 @@ async function maintenance() {
   }
 }
 void maintenance();
+async function probes() {
+  try {
+    await db.rows(
+      "update verification_runs set status='FAILED',reason=case when dispatched is null then 'LEASE_EXPIRED' else 'EXECUTION_UNKNOWN' end,finished=now() where (status='PROBING' and coalesce(lease_until,created+interval '2 minutes')<now()) or (status='QUEUED' and consent_until<now())",
+    );
+    await processProbe();
+  } catch {
+    console.warn("Verification job failed. See verification history.");
+  } finally {
+    setTimeout(probes, 500);
+  }
+}
+void probes();
 for (;;) {
   try {
     await sweep();
