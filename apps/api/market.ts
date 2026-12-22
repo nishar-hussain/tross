@@ -1,3 +1,6 @@
+import { weather } from "../../packages/shared/service.ts";
+import { historySQL } from "./trust.ts";
+import { trustScore } from "../../packages/shared/trust.ts";
 import { db, DB, transaction } from "../../packages/database/index.ts";
 import {
   check,
@@ -23,26 +26,40 @@ export async function book(d: DB = db, held?: string, validatingDraft = false) {
     `select o.id,o.listing_tx,o.label,o.model,o.live,o.bulk,o.bps,o.minimum,o.cap,o.created,least(o.expires,p.expires) expires,
  least(p.available,c.quota-p.held-p.reserved) available,o.pool,o.revision,pr.id provider,pr.policy_version,
  h.history,h.ms,h.blocked,h.updated,least(o.cap-coalesce(u.held+u.consumed,0),p.daily_cap-coalesce(pd.held+pd.consumed,0)) left_today,
- e.details->>'input_rate' input_rate,e.details->>'output_rate' output_rate,e.observed price_at,e.run version
+ e.details->>'input_rate' input_rate,e.details->>'output_rate' output_rate,e.observed price_at,e.run version,
+ vs.grade,vs.created verified_at,pr.config_version,stats.samples,stats.successes,vs.expires verification_expires
  from offers o join supply_pools p on p.id=o.pool join credentials c on c.id=p.credential and c.revision=o.revision
  join providers pr on pr.id=c.provider and pr.enabled
  join lateral(select * from verification_runs where credential=c.id and revision=c.revision and model=o.model order by created desc limit 1) r on r.status='VERIFIED'
+ join lateral (${historySQL("o.owner", "o.model")}) stats on true
+ join verification_snapshots vs on vs.run=r.id and r.policy_version=pr.policy_version and r.config_version=pr.config_version and vs.checks->>'authorization'='PASS' and vs.grade in ('SERVICE_VERIFIED','CAPACITY_VERIFIED') and vs.expires>clock_timestamp() and (o.bulk=false or vs.grade='CAPACITY_VERIFIED')
  join verification_evidence e on e.run=r.id and e.expires>clock_timestamp()
  left join offer_health h on h.offer=o.id left join offer_daily_usage u on u.offer=o.id and u.day=current_date
  left join pool_days pd on pd.pool=p.id and pd.day=current_date
  where (o.listing_tx is not null or $2::boolean) and o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission='APPROVED'
- and not exists(select 1 from verification_runs probing where probing.credential=c.id and probing.status='PROBING' and probing.created>now()-interval '2 minutes') and c.checked_at>now()-interval '15 minutes' and c.quota>=p.held+p.reserved and (h.blocked is null or h.blocked<=now())
- and (pr.id='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.decision='APPROVED' and a.policy_version=pr.policy_version and a.expires>now()))
+ and not exists(select 1 from verification_runs probing where probing.credential=c.id and probing.status='PROBING' and probing.created>now()-interval '2 minutes') and c.checked_at>now()-interval '5 minutes' and not exists(select 1 from integrity_incidents i where i.offer=o.id and i.resolved is null) and c.quota>=p.held+p.reserved and (h.blocked is null or h.blocked<=now())
+ and (pr.id='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.id::text=vs.checks->>'review' and a.revision=c.revision and a.model=o.model and a.config_version=pr.config_version and a.control_ref is not null and a.funding_exception and a.id=(select id from authorization_reviews where credential=c.id and model=o.model order by created desc limit 1) and a.decision='APPROVED' and a.policy_version=pr.policy_version and a.expires>now()))
  and least(o.expires,p.expires)>clock_timestamp() and ($1::uuid is null or o.id=$1) order by o.bps,o.created,o.id`,
     held,
     fixtureMode || (validatingDraft && !!held),
   );
   return rows
-    .filter((o) => enabled(o.provider))
+    .filter(
+      (o) =>
+        enabled(o.provider) &&
+        (o.model !== weather ||
+          (o.provider === sandbox && env.ENABLE_GENERIC_ADAPTERS === "true")),
+    )
     .map((o) => ({
       ...o,
+      trust: trustScore(
+        o.grade === "CAPACITY_VERIFIED",
+        true,
+        o.samples,
+        o.successes,
+      ),
       live: o.live && env.X402_ENABLED !== "false",
-      bulk: o.bulk && o.provider === sandbox,
+      bulk: o.model !== weather && o.bulk && o.provider === sandbox,
       verification:
         o.provider === sandbox
           ? "Sandbox · isolated supply"
@@ -63,6 +80,7 @@ export async function recheck(d: DB, q: any) {
       q.snapshot.recipient === treasury &&
       o &&
       o.revision === q.snapshot.revision &&
+      o.config_version === q.snapshot.config_version &&
       o.policy_version === q.snapshot.policy_version &&
       o.version === q.snapshot.version &&
       (q.mode === "bulk" ? o.bulk : o.live) &&
@@ -220,7 +238,7 @@ export async function reserve(
     return q;
   }
   if (ownOffers > 0 && ownOffers === ranked.length)
-    throw new Fault(403, "OWN_OFFERS_ONLY");
+    throw new Fault(503, "OWN_OFFERS_ONLY");
   throw new Fault(503, "NO_ELIGIBLE_OFFER");
 }
 export async function holdAllocation(
