@@ -122,7 +122,7 @@ export async function draft(owner: string, body: any, replace?: string) {
         revision,
         meta.domain,
         cap(provider, meta.remaining),
-        provider === sandbox ? "APPROVED" : "PENDING_REVIEW",
+        provider === sandbox ? "APPROVED" : "ATTESTED",
       );
       await d.rows(
         "update authorization_reviews set expires=least(expires,now()) where credential=$1",
@@ -165,7 +165,16 @@ export async function draft(owner: string, body: any, replace?: string) {
     }
   }
   const id = old?.id || randomUUID();
-  if (!old)
+  // Reusing a saved key requires fresh seller attestation in this request.
+  if (old) {
+    await db.rows(
+      "update credentials set permission='ATTESTED' where id=$1 and owner=$2 and identity in ($3,$4) and status='VERIFIED' and permission='PENDING_REVIEW'",
+      id,
+      owner,
+      identity,
+      fingerprint(secret),
+    );
+  } else
     await transaction(async (d) => {
       await d.rows("update users set seller=true where id=$1", owner);
       await d.rows(
@@ -177,7 +186,7 @@ export async function draft(owner: string, body: any, replace?: string) {
         identity,
         cap(provider, meta.remaining),
         meta.domain,
-        provider === sandbox ? "APPROVED" : "PENDING_REVIEW",
+        provider === sandbox ? "APPROVED" : "ATTESTED",
       );
     }).catch((e) => {
       if (e.code === "23505") throw new Fault(409, "DUPLICATE_CREDENTIAL");
@@ -203,8 +212,7 @@ export async function evidence(
   runId?: string,
 ) {
   const row = await db.one(
-    `select r.id run_id,r.charged,r.budget,r.status,r.reason,r.model,r.config_version=pr.config_version and r.policy_version=pr.policy_version as current_config,c.checked_at,c.revision,c.id,c.owner,pr.config_version,pr.policy_version,e.details,e.observed,e.expires,vs.expires snapshot_expires,vs.grade,vs.score,vs.checks,c.provider,c.permission,c.status credential,c.quota,
- (c.provider='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and a.expires>now() and a.decision='APPROVED' and a.policy_version=pr.policy_version)) authorized
+    `select r.id run_id,r.charged,r.budget,r.status,r.reason,r.model,r.config_version=pr.config_version and r.policy_version=pr.policy_version as current_config,c.checked_at,c.revision,c.id,c.owner,pr.config_version,pr.policy_version,e.details,e.observed,e.expires,vs.expires snapshot_expires,vs.grade,vs.score,vs.checks,c.provider,c.permission,c.status credential,c.quota
  from credentials c join providers pr on pr.id=c.provider and pr.enabled join verification_runs r on r.credential=c.id and r.revision=c.revision left join verification_evidence e on e.run=r.id left join verification_snapshots vs on vs.run=r.id where c.id=$1 and c.owner=$2 and ($3::text is null or r.model=$3) and ($4::uuid is null or r.id=$4) order by r.created desc limit 1`,
     uuid.parse(id),
     owner,
@@ -212,7 +220,7 @@ export async function evidence(
     runId && uuid.parse(runId),
   );
   check(row, 404, "VERIFY_FIRST");
-  const assessment = await trust(db, row, row.model, row.details?.tier);
+  const assessment = await trust(db, row, row.model);
   const blocked = await db.one(
     "select 1 from offers o join supply_pools p on p.id=o.pool left join offer_health h on h.offer=o.id where p.credential=$1 and o.model=$2 and o.status<>'ARCHIVED' and (o.reason is not null or h.blocked>now() or exists(select 1 from integrity_incidents i where i.offer=o.id and i.resolved is null))",
     id,
@@ -231,11 +239,9 @@ export async function evidence(
     BigInt(row.quota) > 0n;
   const x402 = Boolean(
     valid &&
-    row.permission === "APPROVED" &&
     assessment.authorized &&
     row.grade === assessment.grade &&
-    row.checks?.authorization === "PASS" &&
-    (row.provider === sandbox || row.checks.review === assessment.review),
+    row.checks?.authorization === assessment.authorization,
   );
   return {
     ...row,
@@ -261,7 +267,7 @@ export async function evidence(
           ? [
               assessment.authorized
                 ? "REVERIFY_REQUIRED"
-                : "PERMISSION_REQUIRED",
+                : "CREDENTIAL_RESTRICTED",
             ]
           : []),
         ...(row.provider !== sandbox
@@ -605,9 +611,9 @@ export async function processProbe(target?: string) {
         },
         ttl,
       );
-      const decision = await trust(d, c, model, tier);
+      const decision = await trust(d, c, model);
       await d.rows(
-        "insert into verification_snapshots(run,credential,revision,model,grade,checks,expires,score) values($1,$2,$3,$4,$5,$6,least(now()+make_interval(secs=>$7),$8::timestamptz),$9)",
+        "insert into verification_snapshots(run,credential,revision,model,grade,checks,expires,score) values($1,$2,$3,$4,$5,$6,now()+make_interval(secs=>$7),$8)",
         run.id,
         id,
         c.revision,
@@ -622,13 +628,11 @@ export async function processProbe(target?: string) {
           funding,
           balance: controlled ? "SANDBOX_QUOTA" : "UNKNOWN",
           isolation: controlled ? "PASS" : "UNKNOWN",
-          authorization: decision.authorized ? "PASS" : "UNKNOWN",
-          control: decision.authorized ? "PASS" : "UNKNOWN",
-          review: decision.review,
+          authorization: decision.authorization,
+          control: controlled ? "PASS" : "UNKNOWN",
           trust: decision,
         },
         Math.min(ttl, 900),
-        decision.permissionExpiry,
         decision.score,
       );
       await d.rows(

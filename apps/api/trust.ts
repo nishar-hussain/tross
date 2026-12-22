@@ -6,38 +6,18 @@ import { trustScore } from "../../packages/shared/trust.ts";
 import { z } from "zod";
 export const historySQL = (owner: string, model: string) =>
   `select count(*)::int samples,count(*) filter(where outcome='SUCCEEDED')::int successes from (select outcome from classified_outcomes where seller=${owner} and model=${model} and created>now()-interval '30 days' order by created desc limit 100) recent`;
-export async function trust(d: DB, c: any, model: string, tier?: string) {
+export async function trust(d: DB, c: any, model: string) {
   const { samples, successes } = await d.one(
     historySQL("$1", "$2"),
     c.owner,
     model,
   );
   const controlled = c.provider === "controlled-demo";
-  const review = controlled
-    ? null
-    : await d.one(
-        "select id,decision,expires,control_ref,funding_exception,subscription_tier from authorization_reviews where credential=$1 and revision=$2 and model=$3 and policy_version=$4 and config_version=$5 order by created desc limit 1",
-        c.id,
-        c.revision,
-        model,
-        c.policy_version,
-        c.config_version,
-      );
-  const authorized =
-    controlled ||
-    Boolean(
-      review?.decision === "APPROVED" &&
-      (c.provider !== "elevenlabs" ||
-        (!!tier && review.subscription_tier === tier)) &&
-      review.expires > new Date() &&
-      review.control_ref &&
-      review.funding_exception,
-    );
+  const authorized = c.permission === "ATTESTED" || c.permission === "APPROVED";
   return {
     ...trustScore(controlled, authorized, samples, successes),
     authorized,
-    review: review?.id,
-    permissionExpiry: review?.expires,
+    authorization: authorized ? (controlled ? "PASS" : "ATTESTED") : "UNKNOWN",
   };
 }
 const link = z
@@ -114,9 +94,6 @@ export async function reviews() {
     ),
     incidents: await db.rows(
       "select * from integrity_incidents where resolved is null order by created desc limit 100",
-    ),
-    decisions: await db.rows(
-      "select * from authorization_reviews order by created desc limit 100",
     ),
     stale: await db.rows(
       "select o.id,o.label,o.reason from offers o join supply_pools p on p.id=o.pool where o.status='ACTIVE' and (o.reason is not null or not exists(select 1 from verification_snapshots s where s.credential=p.credential and s.revision=o.revision and s.model=o.model and s.expires>now())) limit 100",

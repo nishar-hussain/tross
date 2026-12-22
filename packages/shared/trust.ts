@@ -9,7 +9,8 @@ export function trustScore(
     credential: 15,
     service: 20,
     purchasedBalance: 0,
-    authorization: authorized ? 10 : 0,
+    // Seller attestation alone earns no independent authorization points.
+    authorization: capacity && authorized ? 10 : 0,
     reliability:
       samples < 10 ? 0 : Math.floor((20 * (successes + 9)) / (samples + 10)),
   };

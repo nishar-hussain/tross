@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-export const base = "http://127.0.0.1:4000";
+export const base = "http://127.0.0.1:" + Number(process.env.API_PORT || 4000);
 import { Keypair, Networks, Transaction, WebAuth } from "@stellar/stellar-sdk";
 import { mkdirSync, existsSync, writeFileSync, readFileSync } from "node:fs";
 

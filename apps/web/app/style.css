@@ -1461,3 +1461,14 @@ strong span {
   margin: 0;
   font-size: 13px;
 }
+.verify-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.verify-fields strong[role="status"] {
+  display: block;
+  margin: 16px 0;
+  color: var(--green);
+}

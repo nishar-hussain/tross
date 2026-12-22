@@ -6,7 +6,6 @@ import { Readable } from "node:stream";
 import https from "node:https";
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { setTimeout as wait } from "node:timers/promises";
 import { actor, base } from "./fixtures.ts";
 import { demo, env, db } from "../packages/database/index.ts";
 import { speech } from "../packages/shared/service.ts";
@@ -75,14 +74,12 @@ https.request = ((opts: any, cb: any) => {
 syncBuiltinESMExports();
 await import("../apps/api/main.ts");
 const { processProbe } = await import("../apps/api/verification.ts");
-const admin = await actor("SpeechAdmin"),
-  seller = await actor(
+const seller = await actor(
     process.env.SPEECH_TEST_PLAN === "starter"
       ? "SpeechPaidSeller"
       : "SpeechFreeSeller",
   ),
   buyer = await actor("SpeechBuyer");
-env.ADMIN_ADDRESS = (await admin("/me")).wallet;
 const creditsPath = "/seller/credentials/credits";
 const free = await seller(creditsPath, { secret });
 assert.equal(free.total, 20000);
@@ -106,6 +103,19 @@ const c = await seller("/seller/credentials", {
   provider: "elevenlabs",
 });
 assert.equal(c.remainingCharacters, 19900);
+if (plan === "free") {
+  // Exercise re-entry of an existing key from the manual review flow.
+  await db.rows(
+    "update credentials set permission='PENDING_REVIEW' where id=$1",
+    c.id,
+  );
+  const existing = await seller("/seller/credentials", {
+    attest: true,
+    secret,
+    provider: "elevenlabs",
+  });
+  assert.equal(existing.id, c.id);
+}
 assert.equal(
   (await seller(creditsPath, { credential: c.id })).remaining,
   19900,
@@ -129,25 +139,12 @@ async function probe() {
 }
 const initial = await probe();
 assert.equal(initial.status, "VERIFIED", initial.reason);
-assert(!initial.eligibility.x402);
+assert(initial.eligibility.x402 && !initial.eligibility.bulk);
+assert.equal(initial.checks.authorization, "ATTESTED");
+assert.equal(initial.checks.control, "UNKNOWN");
+assert.equal(initial.checks.trust.components.authorization, 0);
+assert.equal(calls, 1);
 const expiresAt = new Date(Date.now() + 3600000);
-const path = "/admin/verification/" + c.id + "/review";
-const review = {
-  tier: plan,
-  model: speech,
-  revision: c.revision,
-  control: "Testing",
-  evidence: "Fixture",
-  fundingException: true,
-  decision: "APPROVED",
-  expires: expiresAt,
-};
-await seller(path, review, 403);
-await admin(path, { ...review, tier: "wrong" }, 409);
-await admin(path, review);
-await wait(10100);
-const proof = await probe();
-assert(proof.eligibility.x402 && !proof.eligibility.bulk);
 const pool = await seller("/seller/pools", {
   credentialId: c.id,
   capacity: "1000000",
@@ -183,7 +180,7 @@ await assert.rejects(
   }),
   /INVALID OPERATION/,
 );
-assert.equal(calls, 2);
+assert.equal(calls, 1);
 const idem = randomUUID();
 const result = await client.speech({ input: "Hello Tross" }, idem);
 assert.equal(result.exchange.offerId, listed.id);
@@ -191,15 +188,15 @@ assert.equal(result.audio, mp3.toString("base64"));
 assert.equal(result.exchange.chargedAtomic, "6160");
 assert.equal(result.usage.characters, 11);
 await client.speech({ input: "Hello Tross" }, idem);
-assert.equal(calls, 3);
+assert.equal(calls, 2);
 await assert.rejects(client.speech({ input: "Broken" }), /UPSTREAM UNKNOWN/);
-assert.equal(calls, 4);
+assert.equal(calls, 3);
 const job = await db.one(
   "select count(*) n from outbox_jobs j join quotes q on q.id=j.quote where q.offer=$1 and j.kind='REFUND'",
   listed.id,
 );
 assert.equal(job.n, "1");
 console.log(
-  "Speech verification, permission, listing, audio, pricing, replay and failed audio refund queue passed",
+  "Speech verification, self-attestation, listing, audio, pricing, replay and failed audio refund queue passed",
 );
 process.exit(0);

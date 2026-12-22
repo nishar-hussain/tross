@@ -32,13 +32,13 @@ export async function book(d: DB = db, held?: string, validatingDraft = false) {
  join providers pr on pr.id=c.provider and pr.enabled
  join lateral(select * from verification_runs where credential=c.id and revision=c.revision and model=o.model order by created desc limit 1) r on r.status='VERIFIED'
  join lateral (${historySQL("o.owner", "o.model")}) stats on true
- join verification_snapshots vs on vs.run=r.id and r.policy_version=pr.policy_version and r.config_version=pr.config_version and vs.checks->>'authorization'='PASS' and vs.grade in ('SERVICE_VERIFIED','CAPACITY_VERIFIED') and vs.expires>clock_timestamp() and (o.bulk=false or vs.grade='CAPACITY_VERIFIED')
+ join verification_snapshots vs on vs.run=r.id and r.policy_version=pr.policy_version and r.config_version=pr.config_version and vs.grade in ('SERVICE_VERIFIED','CAPACITY_VERIFIED') and vs.expires>clock_timestamp() and (o.bulk=false or vs.grade='CAPACITY_VERIFIED')
  join verification_evidence e on e.run=r.id and e.expires>clock_timestamp()
  left join offer_health h on h.offer=o.id left join offer_daily_usage u on u.offer=o.id and u.day=current_date
  left join pool_days pd on pd.pool=p.id and pd.day=current_date
- where (o.listing_tx is not null or $2::boolean) and o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission='APPROVED'
+ where (o.listing_tx is not null or $2::boolean) and o.status='ACTIVE' and o.reason is null and p.approved and c.status='VERIFIED' and c.permission in ('ATTESTED','APPROVED')
  and not exists(select 1 from verification_runs probing where probing.credential=c.id and probing.status='PROBING' and probing.created>now()-interval '2 minutes') and c.checked_at>now()-interval '5 minutes' and not exists(select 1 from integrity_incidents i where i.offer=o.id and i.resolved is null) and c.quota>=p.held+p.reserved and (h.blocked is null or h.blocked<=now())
- and (pr.id='controlled-demo' or exists(select 1 from authorization_reviews a where a.credential=c.id and (pr.id<>'elevenlabs' or a.subscription_tier=e.details->>'tier') and a.id::text=vs.checks->>'review' and a.revision=c.revision and a.model=o.model and a.config_version=pr.config_version and a.control_ref is not null and a.funding_exception and a.id=(select id from authorization_reviews where credential=c.id and model=o.model order by created desc limit 1) and a.decision='APPROVED' and a.policy_version=pr.policy_version and a.expires>now()))
+ and vs.checks->>'authorization'=case when pr.id='controlled-demo' then 'PASS' else 'ATTESTED' end
  and least(o.expires,p.expires)>clock_timestamp() and ($1::uuid is null or o.id=$1) order by o.bps,o.created,o.id`,
     held,
     fixtureMode || (validatingDraft && !!held),

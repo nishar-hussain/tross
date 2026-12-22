@@ -41,7 +41,7 @@ try {
   }
   await login("BrowserSeller");
   await page.getByRole("link", { name: "Sell", exact: true }).click();
-  await page.getByLabel("Public listing name").fill("Browser QA");
+  assert.equal(await page.getByLabel("Public listing name").count(), 0);
   const keyField = page.getByLabel("Dedicated provider key");
   await keyField.fill("bad");
   await page.getByText(/Paste the complete API key/).waitFor();
@@ -58,9 +58,13 @@ try {
   await page.getByLabel("Model to verify").selectOption("demo-chat-v1");
   await btn("Verify model").click();
   await page.getByLabel(/Spending ceiling/).fill("8");
-  await page.getByText(/x402 eligible/).waitFor();
-  await page.getByText(/Trust score/).waitFor();
-  await btn("Publish at 0.7×").click();
+  await page.getByText(/API verified/).waitFor();
+  await page.getByLabel("Public listing name").fill("Browser QA");
+  assert.equal(
+    await page.getByLabel(/monitoring budget|maximum per check/i).count(),
+    0,
+  );
+  await btn("Publish listing").click();
   await page.getByText(/Offer published/).waitFor();
   await login("Buyer");
   await page.getByRole("link", { name: "Swap", exact: true }).click();

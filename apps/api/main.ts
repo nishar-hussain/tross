@@ -659,60 +659,6 @@ async function handle(req: Request, res: Response) {
         parts[3],
         z.boolean().parse(b.enabled),
       );
-    if (post && id === "verification" && parts[4] === "review") {
-      const v = z
-        .strictObject({
-          decision: z.enum(["APPROVED", "REJECTED"]),
-          model: z.string().min(1).max(160),
-          revision: z.int().positive(),
-          control: z.string().regex(/^[A-Za-z0-9_-]{3,80}$/),
-          fundingException: z.boolean(),
-          tier: z.string().max(64).optional(),
-          evidence: z.string().regex(/^[A-Za-z0-9_-]{3,80}$/),
-          expires: expiry,
-        })
-        .parse(b);
-      return transaction(async (d) => {
-        check(
-          v.expires <= new Date(Date.now() + 30 * 86400000) &&
-            (v.decision === "REJECTED" || v.fundingException),
-          422,
-          "REVIEW_REQUIRED",
-        );
-        const c = await d.one(
-          "update credentials set permission=$2 where id=$1 and owner<>$3 and provider in ('openrouter','elevenlabs') and status='VERIFIED' and revision=$4 and exists(select 1 from verification_runs r where r.credential=credentials.id and r.model=$5 and r.revision=$4 and r.status='VERIFIED') returning id,provider",
-          uuid.parse(parts[3]),
-          v.decision,
-          owner,
-          v.revision,
-          v.model,
-        );
-        check(c);
-        if (c.provider === "elevenlabs" && v.decision === "APPROVED") {
-          const latest = await d.one(
-            "select e.details->>'tier' tier from verification_runs r join verification_evidence e on e.run=r.id where r.credential=$1 and r.revision=$2 and r.model=$3 and r.status='VERIFIED' order by r.created desc limit 1",
-            c.id,
-            v.revision,
-            v.model,
-          );
-          check(v.tier && latest?.tier === v.tier, 409, "SUBSCRIPTION_CHANGED");
-        }
-        return d.one(
-          "insert into authorization_reviews(credential,reviewer,decision,evidence_ref,policy_version,expires,revision,model,control_ref,funding_exception,config_version,subscription_tier) select $1,$2,$3,$4,policy_version,$5,$6,$7,$8,$9,config_version,$11 from providers where id=$10 and enabled returning id",
-          c.id,
-          owner,
-          v.decision,
-          v.evidence,
-          v.expires,
-          v.revision,
-          v.model,
-          v.control,
-          v.fundingException,
-          c.provider,
-          c.provider === "elevenlabs" ? v.tier : null,
-        );
-      });
-    }
     if (post && id === "requests" && parts[4] === "resolve")
       return transaction(async (d) => {
         const record = await d.one(
@@ -754,9 +700,6 @@ async function handle(req: Request, res: Response) {
       return {
         summary: await reconcile(),
         reviews: await reviews(),
-        verification: await db.rows(
-          "select distinct on(c.id,r.model) c.id,c.provider,c.permission,c.status,c.reason,c.checked_at,c.revision,r.model,e.details->>'tier' tier from credentials c join verification_runs r on r.credential=c.id and r.revision=c.revision and r.status='VERIFIED' join verification_evidence e on e.run=r.id where c.provider in ('openrouter','elevenlabs') order by c.id,r.model,r.created desc",
-        ),
         metrics: await db.rows(
           "select status,reason,count(*) from verification_runs group by status,reason",
         ),
