@@ -30,6 +30,7 @@ if (usdc && !existsSync(".env.usdc")) {
       "API_PORT=4000",
       "STELLAR_NETWORK=stellar:testnet",
       "X402_ENABLED=true",
+      "ELEVENLABS_ENABLED=true",
       "X402_MAX_TRANSACTION_FEE_STROOPS=200000",
       ...(testnet.ADMIN_SECRET
         ? ["ADMIN_ADDRESS=" + Keypair.fromSecret(testnet.ADMIN_SECRET).publicKey()]
