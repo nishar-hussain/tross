@@ -1794,15 +1794,18 @@ export default function Exchange({ page }: { page: string }) {
               <fieldset disabled={busy} className="verify-fields">
                 <Field
                   label="Provider"
-                  options={sellerProviders.map((id: string) => ({
-                    id,
-                    name:
-                      id === "controlled-demo"
-                        ? "Controlled sandbox"
-                        : id === "elevenlabs"
-                          ? "ElevenLabs"
-                          : "OpenRouter",
-                  }))}
+                  options={[
+                    { id: "", name: "Choose a provider" },
+                    ...sellerProviders.map((id: string) => ({
+                      id,
+                      name:
+                        id === "controlled-demo"
+                          ? "Controlled sandbox"
+                          : id === "elevenlabs"
+                            ? "ElevenLabs"
+                            : "OpenRouter",
+                    })),
+                  ]}
                   value={sellerProvider}
                   set={(v: string) => {
                     SellerProvider(v);
@@ -1820,6 +1823,11 @@ export default function Exchange({ page }: { page: string }) {
                     Modes("Per use only");
                   }}
                 />
+                {!sellerProvider && (
+                  <p>
+                    Select the provider that issued your key before entering it.
+                  </p>
+                )}
                 {sellerProvider === "elevenlabs" && (
                   <p>
                     Enable User Read, Models Read and Text to Speech on your
@@ -1849,7 +1857,6 @@ export default function Exchange({ page }: { page: string }) {
                     label="Dedicated provider key"
                     value={providerSecret}
                     set={(v: string) => {
-                      SellerProvider(sellerProvider);
                       setProviderSecret(v);
                       probeStatus("");
                       if (isSpeech) Attest(false);
