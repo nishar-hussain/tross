@@ -110,9 +110,24 @@ export async function publication(
   check(o.status === "DRAFT", 409, "LISTING_CHANGED");
   check((await server.getNetwork()).passphrase === pass, 503, "WRONG_NETWORK");
   if (action === "prepare") {
-    const account = await server.getAccount(wallet).catch(() => {
-      throw new Fault(422, "TESTNET_ACCOUNT_REQUIRED");
-    });
+    let account;
+    try {
+      account = await server.getAccount(wallet);
+    } catch (error) {
+      if (!/account not found/i.test(String(error)))
+        throw new Fault(503, "STELLAR_UNAVAILABLE");
+      const funded = await fetch(
+        "https://friendbot.stellar.org/?addr=" + encodeURIComponent(wallet),
+        { signal: AbortSignal.timeout(15000) },
+      ).catch(() => null);
+      if (!funded?.ok) throw new Fault(422, "TESTNET_ACCOUNT_REQUIRED");
+      for (let attempt = 0; attempt < 5; attempt++) {
+        account = await server.getAccount(wallet).catch(() => undefined);
+        if (account) break;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      if (!account) throw new Fault(503, "TESTNET_ACCOUNT_PENDING");
+    }
     const tx = await server.prepareTransaction(
       new TransactionBuilder(account, { fee: "10000", networkPassphrase: pass })
         .addOperation(
