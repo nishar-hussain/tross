@@ -1,4 +1,6 @@
 "use client";
+import { useExchangeSession } from "./exchange-session";
+import Link from "next/link";
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
@@ -83,7 +85,11 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
   if (!r.ok) {
     const messages: Record<string, string> = {
       TESTNET_ACCOUNT_REQUIRED:
-        "Could not load your Stellar Testnet account. Check that it has Testnet XLM for fees and retry.",
+        "Your Testnet wallet could not be funded automatically. Get Testnet XLM for this address and retry.",
+      TESTNET_ACCOUNT_PENDING:
+        "Your Testnet wallet was funded. Wait a few seconds, then sign and publish again.",
+      STELLAR_UNAVAILABLE:
+        "Stellar Testnet is temporarily unavailable. Please retry.",
       INVALID_LISTING_SIGNATURE:
         "Sign with the Stellar account connected to Tross.",
       STELLAR_REJECTED:
