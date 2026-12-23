@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Box, Boxes, ChevronRight } from "lucide-react";
+import { price } from "../../../packages/shared/core";
+import { speech, speechRate } from "../../../packages/shared/service";
 type Offer = {
   id: string;
   label: string;
@@ -103,7 +105,16 @@ export default function Market() {
                         maximumFractionDigits: 7,
                       })}
                 </span>
-                <span>{best ? best / 10000 + "×" : "—"}</span>
+                <span>
+                  {best
+                    ? m === speech
+                      ? (Number(price(speechRate * 1000n, best).amount) / 1e7)
+                          .toLocaleString("en-US", {
+                            maximumFractionDigits: 7,
+                          }) + " USDC / 1k"
+                      : best / 10000 + "×"
+                    : "—"}
+                </span>
                 <span>
                   {best ? <small>{(10000 - best) / 100}% off</small> : "—"}
                 </span>
