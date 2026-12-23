@@ -1166,24 +1166,30 @@ export default function Exchange({ page }: { page: string }) {
             {["Swap", "Sell", "Portfolio"].map((n, i) => {
               const Icon = [ArrowDownUp, Layers, BriefcaseBusiness][i];
               return (
-                <a
+                <Link
                   key={n}
                   className={page === n ? "active" : ""}
                   href={"/" + n.toLowerCase()}
                 >
                   <Icon />
                   {n}
-                </a>
+                </Link>
               );
             })}
           </nav>
-          <button className="wallet" disabled={busy} onClick={openWallet}>
+          <button
+            className="wallet"
+            disabled={busy || loading}
+            onClick={openWallet}
+          >
             <Wallet />
-            {walletStep
-              ? "Connecting…"
-              : user
-                ? short(user.wallet)
-                : "Connect wallet"}
+            {loading
+              ? "Loading…"
+              : walletStep
+                ? "Connecting…"
+                : user
+                  ? short(user.wallet)
+                  : "Connect wallet"}
           </button>
           <dialog
             className="wallet-dialog"
