@@ -982,7 +982,9 @@ export default function Exchange({ page }: { page: string }) {
       allowBulk: modes !== "Per use only",
       minBulkRefAtomic: modes === "Per use only" ? "1" : atomic(floor.trim()),
       dailyCapRefAtomic: isSpeech
-        ? (sellerPool?.capacity ?? capacity)
+        ? sellerPool && BigInt(sellerPool.capacity) > BigInt(maximum)
+          ? maximum
+          : (sellerPool?.capacity ?? capacity)
         : atomic(limit.trim()),
       expiresAt:
         current && new Date(current.expires) < expiresAt
@@ -998,6 +1000,34 @@ export default function Exchange({ page }: { page: string }) {
     SellerModel("");
     Cap("");
     Attest(false);
+  }
+  async function resumeListing(o: any) {
+    setListingMessage("");
+    const path = "seller/offers/" + o.id;
+    try {
+      await api(path, { status: "ACTIVE" }, "PATCH");
+    } catch (error) {
+      if ((error as Error & { code?: string }).code !== "VERIFICATION_STALE")
+        throw error;
+      const pool = data["seller/pools"]?.find((p: any) => p.id === o.pool);
+      if (!pool)
+        throw Error("Listing credentials were not found. Refresh and retry.");
+      const spend =
+        pool.provider === "elevenlabs"
+          ? " This check uses 11 real ElevenLabs characters."
+          : " This check can use provider credits.";
+      if (
+        !window.confirm(
+          "Verification expired. Refresh it and resume this listing?" + spend,
+        )
+      ) {
+        setListingMessage("Resume cancelled. The listing remains paused.");
+        return;
+      }
+      await probe(pool.credential, o.model, o.revision);
+      await api(path, { status: "ACTIVE" }, "PATCH");
+    }
+    setListingMessage(o.label + " is active again.");
   }
   const listingForm = useRef<HTMLElement>(null);
   function startListing() {
