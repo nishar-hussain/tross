@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { budget, price, rank, units, chat } from "../packages/shared/core.ts";
+import { speech, speechRate } from "../packages/shared/service.ts";
 const example = {
   id: "A",
   provider: "sandbox",
@@ -28,6 +29,32 @@ test("integer pricing, caps and rounding", () => {
     const q = budget(max, 10n ** 18n, 7013, 50);
     if (q) assert(BigInt(price(q, 7013, 50).total) <= max);
     assert(BigInt(price(q + 1n, 7013, 50).total) > max);
+  }
+});
+test("speech preset and manual prices reach buyer quotes", () => {
+  const speechOffer = {
+    ...example,
+    model: speech,
+    input_rate: String(speechRate * 1000000n),
+    output_rate: "0",
+    bulk: false,
+  };
+  for (const [bps, perThousand] of [
+    [5000, "400000"],
+    [7000, "560000"],
+    [8000, "640000"],
+    [8750, "700000"],
+    [10000, "800000"],
+  ] as const) {
+    assert.equal(price(speechRate * 1000n, bps).amount, perThousand);
+    const quote = rank(
+      [{ ...speechOffer, bps }],
+      { model: speech },
+      "x402",
+      128,
+      0,
+    ).ranked[0];
+    assert.equal(quote.amount, price(speechRate * 128n, bps).amount);
   }
 });
 test("T04–06 exact eligibility and price tolerance", () => {
