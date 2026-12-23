@@ -7,7 +7,9 @@ const secret = () => randomBytes(32).toString("hex"),
   pw = secret();
 const usdc = process.env.TROSS_PROFILE === "usdc";
 if (usdc && !existsSync(".env.testnet"))
-  throw Error("Missing .env.testnet with deployed Testnet signers and contract");
+  throw Error(
+    "Missing .env.testnet with deployed Testnet signers and contract",
+  );
 if (usdc && !existsSync(".env.usdc")) {
   const testnet = parseEnv(readFileSync(".env.testnet", "utf8"));
   for (const name of [
@@ -33,7 +35,10 @@ if (usdc && !existsSync(".env.usdc")) {
       "ELEVENLABS_ENABLED=true",
       "X402_MAX_TRANSACTION_FEE_STROOPS=200000",
       ...(testnet.ADMIN_SECRET
-        ? ["ADMIN_ADDRESS=" + Keypair.fromSecret(testnet.ADMIN_SECRET).publicKey()]
+        ? [
+            "ADMIN_ADDRESS=" +
+              Keypair.fromSecret(testnet.ADMIN_SECRET).publicKey(),
+          ]
         : []),
       ...[
         "CAPACITY_ESCROW_CONTRACT_ID",
@@ -53,6 +58,7 @@ if (!usdc && !existsSync(".env"))
 DATABASE_URL=postgres://postgres:${pw}@127.0.0.1:55439/orbit
 VAULT_KEY=${secret()}
 LOCAL_DEMO=true
+ELEVENLABS_ENABLED=true
 WEB_ORIGIN=http://localhost:3000
 `,
     { flag: "wx", mode: 0o600 },
