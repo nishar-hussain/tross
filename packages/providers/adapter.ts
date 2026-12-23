@@ -26,7 +26,6 @@ export const sandbox = "controlled-demo";
 export const enabled = (p: string) =>
   p === sandbox ||
   (p === "elevenlabs" &&
-    (!demo || env.LISTING_FIXTURES === "true") &&
     env.ELEVENLABS_ENABLED === "true" &&
     (env.WEB_ORIGIN?.startsWith("https://") ||
       (env.NODE_ENV !== "production" &&
