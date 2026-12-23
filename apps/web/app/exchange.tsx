@@ -713,19 +713,25 @@ export default function Exchange({ page }: { page: string }) {
     T(false);
     N("Allocation active. Use a scoped key below.");
   }
-  const cleanKey = providerSecret.trim();
+  const cleanKey = providerSecret
+    .replace(/^\s*Bearer\s+/i, "")
+    .replace(/\s+/g, "");
   const keyFormatHint = !cleanKey
     ? "Enter your dedicated provider key above."
-    : !/^[!-~]{12,512}$/.test(cleanKey)
-      ? "Paste the complete API key without spaces or a Bearer prefix."
-      : "";
+    : cleanKey.length < 12
+      ? "This key looks incomplete. Paste the full provider API key."
+      : cleanKey.length > 512
+        ? "This key is too long. Paste only the provider API key."
+        : !/^[!-~]+$/.test(cleanKey)
+          ? "This key contains unsupported characters. Paste the provider API key as plain text."
+          : "";
   const sellerProviders = (data.registry || []).filter(
     (id: string) =>
       local ||
       id !== "controlled-demo" ||
       (rotation && selectedProvider === id),
   );
-  const sellerProvider = selectedProvider || sellerProviders[0] || "";
+  const sellerProvider = selectedProvider;
   const isSpeech = sellerProvider === "elevenlabs";
   const modes = isSpeech ? "Per use only" : selectedModes;
   const bps = isSpeech
@@ -824,7 +830,7 @@ export default function Exchange({ page }: { page: string }) {
     if (isSpeech && credits?.restriction)
       return "This subscription is restricted from selling.";
     if (!sellerProviders.includes(sellerProvider))
-      return "Choose an available provider.";
+      return "Choose the provider that issued your key.";
     if (!attest) return "Confirm permission to list this capacity.";
     if (!credential) return "Validate and save your provider key first.";
     if (!verified || expired) return "Verify your API again to publish.";
