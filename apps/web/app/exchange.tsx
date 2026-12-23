@@ -2001,6 +2001,9 @@ export default function Exchange({ page }: { page: string }) {
                     {sellerPool ? (
                       <p>
                         This listing shares your existing capacity and expiry.
+                        If provider credits have fallen, Tross reduces unused
+                        capacity to the current allowance of{" "}
+                        {maxCharacters.toLocaleString()} characters.
                       </p>
                     ) : isSpeech ? (
                       <>
@@ -2299,6 +2302,12 @@ export default function Exchange({ page }: { page: string }) {
                       {o.listing_tx && (
                         <p>Stellar Testnet · USDC · {tx(o.listing_tx)}</p>
                       )}
+                      {o.status === "PAUSED" && !o.reason && (
+                        <p>
+                          This listing is off market. Resume will check its
+                          verification and retry.
+                        </p>
+                      )}
                       {o.status === "SUBMITTED" ? (
                         <p role="status">
                           Waiting for Testnet confirmation. Cancellation will be
@@ -2318,16 +2327,13 @@ export default function Exchange({ page }: { page: string }) {
                               <button
                                 onClick={() =>
                                   run(() =>
-                                    api(
-                                      "seller/offers/" + o.id,
-                                      {
-                                        status:
-                                          o.status === "ACTIVE"
-                                            ? "PAUSED"
-                                            : "ACTIVE",
-                                      },
-                                      "PATCH",
-                                    ),
+                                    o.status === "ACTIVE"
+                                      ? api(
+                                          "seller/offers/" + o.id,
+                                          { status: "PAUSED" },
+                                          "PATCH",
+                                        )
+                                      : resumeListing(o),
                                   )
                                 }
                               >
