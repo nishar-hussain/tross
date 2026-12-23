@@ -2739,9 +2739,9 @@ export default function Exchange({ page }: { page: string }) {
                       ))}
                   </article>
                 ))}
-                <a className="blue" href="/swap">
+                <Link className="blue" href="/swap">
                   Configure route →
-                </a>
+                </Link>
               </section>
               <section className="panel">
                 <h3>
@@ -2802,15 +2802,18 @@ export default function Exchange({ page }: { page: string }) {
                         </p>
                       ))}
                       {a.state === "ACTIVE" && (
-                        <a className="blue" href={"/swap?allocation=" + a.id}>
+                        <Link
+                          className="blue"
+                          href={"/swap?allocation=" + a.id}
+                        >
                           Use allocation →
-                        </a>
+                        </Link>
                       )}
                     </article>
                   ))}
-                <a href="/swap" className="blue">
+                <Link href="/swap" className="blue">
                   Explore offers →
-                </a>
+                </Link>
               </section>
               <section className="panel">
                 <h3>
