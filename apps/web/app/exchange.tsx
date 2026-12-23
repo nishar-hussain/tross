@@ -947,10 +947,31 @@ export default function Exchange({ page }: { page: string }) {
       (o: any) =>
         o.pool === poolId && o.model === listingModel && o.status === "DRAFT",
     );
-    if (pending)
-      throw Error(
-        "A draft exists for this model. Use Sign and publish under Your listings, or cancel it to change the terms.",
+    if (pending) {
+      const sameTerms =
+        pending.label === label.trim() &&
+        Number(pending.bps) === bps &&
+        String(pending.cap) ===
+          (isSpeech
+            ? (sellerPool?.capacity ?? capacity)
+            : atomic(limit.trim())) &&
+        Boolean(pending.live) === (modes !== "Bulk only") &&
+        Boolean(pending.bulk) === (modes !== "Per use only") &&
+        Date.parse(pending.expires) > Date.now();
+      if (sameTerms) {
+        await finishListing(pending.id);
+        return;
+      }
+      document
+        .getElementById("seller-listings")
+        ?.scrollIntoView({ behavior: "smooth" });
+      setListingMessage(
+        "Cancel the existing draft to change its price or terms, then publish again.",
       );
+      throw Error(
+        "A draft already exists with different terms. Cancel it under Your listings to create this listing.",
+      );
+    }
     const saved = await api("seller/offers", {
       poolId,
       label,
