@@ -385,8 +385,9 @@ function Meter({ remaining, total }: { remaining: string; total: string }) {
   );
 }
 export default function Exchange({ page }: { page: string }) {
-  const [data, D] = useState<any>({ offers: [], models: [] }),
-    [busy, B] = useState(false),
+  const { data, setData: D, generation } = useExchangeSession();
+  const loading = data.user === undefined;
+  const [busy, B] = useState(false),
     [walletStep, setWalletStep] = useState(""),
     [notice, N] = useState(""),
     [menu, M] = useState(false),
@@ -467,11 +468,16 @@ export default function Exchange({ page }: { page: string }) {
     allowedProviders: provider === "Any approved" ? undefined : [provider],
   };
   async function load() {
+    const request = ++generation.current;
     const [catalog, market, user] = await Promise.all([
       api("providers"),
       api("market/offers"),
-      api("me").catch(() => null),
+      api("me").catch((error: Error & { status?: number }) => {
+        if (error.status === 401) return null;
+        throw error;
+      }),
     ]);
+    if (request !== generation.current) return;
     const d: any = { ...catalog, ...market, user };
     if (
       !catalog.models.some((m: any) => m.model === requestedModel) &&
