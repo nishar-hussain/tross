@@ -128,9 +128,12 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
       WALLET_SIGNATURE_MISMATCH:
         "The signature did not match your selected Stellar account.",
     };
-    throw Error(
+    const error = new Error(
       messages[data.error?.code] || data.error?.message || "Unable to connect",
-    );
+    ) as Error & { status: number; code?: string };
+    error.status = r.status;
+    error.code = data.error?.code;
+    throw error;
   }
   return data;
 }
@@ -141,7 +144,10 @@ function Field({ label, value, set, options, type = "text" }: any) {
       {options ? (
         <select value={value} onChange={(e) => set(e.target.value)}>
           {options.map((o: any) => (
-            <option key={o.id || o} value={o.id || o}>
+            <option
+              key={typeof o === "string" ? o : o.id}
+              value={typeof o === "string" ? o : o.id}
+            >
               {o.name || o}
             </option>
           ))}
