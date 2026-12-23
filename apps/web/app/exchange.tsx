@@ -41,6 +41,8 @@ import {
 } from "../../../packages/shared/service";
 import Brand from "./brand";
 
+const speechUnit = speechRate * 1000n;
+const speechStep = speechUnit / 10000n;
 const fmt = (v: any = 0) => {
   const n = BigInt(v || 0);
   return (
@@ -179,12 +181,16 @@ function Clip({ value }: { value: string }) {
   );
 }
 type ModelRate = { model: string; input_rate: string; output_rate: string };
+const speechOfferPrice = (bps: number) =>
+  fmt(price(speechUnit, bps).amount);
 function ModelPicker({
   models,
+  offers,
   model,
   set,
 }: {
   models: ModelRate[];
+  offers: { model: string; bps: number }[];
   model: string;
   set: (model: string) => void;
 }) {
@@ -195,6 +201,10 @@ function ModelPicker({
     m.model.toLowerCase().includes(filter.trim().toLowerCase()),
   );
   const current = models.find((m) => m.model === model);
+  const bestSpeechRate = (name: string) => {
+    const rates = offers.filter((o) => o.model === name).map((o) => o.bps);
+    return rates.length ? speechOfferPrice(Math.min(...rates)) : null;
+  };
   return (
     <div className="picker">
       <span>Model</span>
@@ -220,7 +230,10 @@ function ModelPicker({
       {current && (
         <p className="rate">
           {model === speech ? (
-            "ElevenLabs speech · $0.08 per 1,000 characters"
+            <>
+              Seller price from {bestSpeechRate(model) ?? "—"} USDC per 1,000
+              characters · $0.08 reference
+            </>
           ) : model === weather ? (
             fmt(weatherCost) + " USD per weather request"
           ) : (
@@ -265,7 +278,10 @@ function ModelPicker({
               {m.model}
               <span className="subtext">
                 {m.model === speech ? (
-                  "$0.08 per 1,000 characters"
+                  <>
+                    Seller price from {bestSpeechRate(m.model) ?? "—"} USDC per
+                    1,000 characters · $0.08 reference
+                  </>
                 ) : m.model === weather ? (
                   fmt(weatherCost) + " USD per request"
                 ) : (
@@ -363,8 +379,6 @@ function CreditSummary({
   );
 }
 const probeBudget = "0.01";
-const speechUnit = speechRate * 1000n;
-const speechStep = speechUnit / 10000n;
 
 function Meter({ remaining, total }: { remaining: string; total: string }) {
   const pct =
@@ -943,34 +957,41 @@ export default function Exchange({ page }: { page: string }) {
       ).id;
     }
     const current = sellerPool;
+    const offerCap = isSpeech
+      ? sellerPool && BigInt(sellerPool.capacity) > BigInt(maximum)
+        ? maximum
+        : (sellerPool?.capacity ?? capacity)
+      : atomic(limit.trim());
     const pending = data["seller/offers"].find(
       (o: any) =>
         o.pool === poolId && o.model === listingModel && o.status === "DRAFT",
     );
     if (pending) {
-      const sameTerms =
+      const sameTermsExceptPrice =
         pending.label === label.trim() &&
-        Number(pending.bps) === bps &&
-        String(pending.cap) ===
-          (isSpeech
-            ? (sellerPool?.capacity ?? capacity)
-            : atomic(limit.trim())) &&
+        String(pending.cap) === offerCap &&
         Boolean(pending.live) === (modes !== "Bulk only") &&
         Boolean(pending.bulk) === (modes !== "Per use only") &&
         Date.parse(pending.expires) > Date.now();
-      if (sameTerms) {
-        await finishListing(pending.id);
-        return;
+      if (sameTermsExceptPrice) {
+        if (Number(pending.bps) === bps) {
+          await finishListing(pending.id);
+          return;
+        }
+        // An unsigned draft has no on-chain price. Replace it before signing
+        // so the wallet transaction contains the price currently in the form.
+        await api("seller/offers/" + pending.id + "/close", {});
+      } else {
+        document
+          .getElementById("seller-listings")
+          ?.scrollIntoView({ behavior: "smooth" });
+        setListingMessage(
+          "Cancel the existing draft to change its other terms, then publish again.",
+        );
+        throw Error(
+          "A draft already exists with different terms. Cancel it under Your listings to create this listing.",
+        );
       }
-      document
-        .getElementById("seller-listings")
-        ?.scrollIntoView({ behavior: "smooth" });
-      setListingMessage(
-        "Cancel the existing draft to change its price or terms, then publish again.",
-      );
-      throw Error(
-        "A draft already exists with different terms. Cancel it under Your listings to create this listing.",
-      );
     }
     const saved = await api("seller/offers", {
       poolId,
@@ -981,11 +1002,7 @@ export default function Exchange({ page }: { page: string }) {
       allowPayPerUse: modes !== "Bulk only",
       allowBulk: modes !== "Per use only",
       minBulkRefAtomic: modes === "Per use only" ? "1" : atomic(floor.trim()),
-      dailyCapRefAtomic: isSpeech
-        ? sellerPool && BigInt(sellerPool.capacity) > BigInt(maximum)
-          ? maximum
-          : (sellerPool?.capacity ?? capacity)
-        : atomic(limit.trim()),
+      dailyCapRefAtomic: offerCap,
       expiresAt:
         current && new Date(current.expires) < expiresAt
           ? current.expires
@@ -1112,6 +1129,7 @@ export default function Exchange({ page }: { page: string }) {
         <ModelPicker
           model={model}
           models={data.models}
+          offers={data.offers}
           set={(m) => {
             A(m);
             F("");
@@ -1721,7 +1739,11 @@ export default function Exchange({ page }: { page: string }) {
                     <span>
                       {o.available === null ? "Unknown" : fmt(o.available)}
                     </span>
-                    <span>{o.bps / 10000}×</span>
+                    <span>
+                      {o.model === speech
+                        ? speechOfferPrice(o.bps) + " USDC / 1k"
+                        : o.bps / 10000 + "×"}
+                    </span>
                     <span className="saving">{(10000 - o.bps) / 100}%</span>
                     <ChevronRight />
                     {route?.rejected?.[o.id] && (
@@ -2061,6 +2083,10 @@ export default function Exchange({ page }: { page: string }) {
                           {validPrice ? (
                             <>
                               <div className="line">
+                                <span>Your listed price</span>
+                                <b>{speechPrice} USDC / 1,000 characters</b>
+                              </div>
+                              <div className="line">
                                 <span>100 characters</span>
                                 <b>
                                   {fmt(price(speechRate * 100n, bps).total)}{" "}
@@ -2291,7 +2317,10 @@ export default function Exchange({ page }: { page: string }) {
                       />
                       <p>
                         {o.reason || o.credential_reason} {o.model} ·{" "}
-                        {o.bps / 10000}× · {o.live ? "x402 " : ""}
+                        {o.model === speech
+                          ? speechOfferPrice(o.bps) + " USDC / 1,000 characters"
+                          : o.bps / 10000 + "×"}{" "}
+                        · {o.live ? "x402 " : ""}
                         {o.bulk ? "Bulk" : ""}
                         <br />
                         {fmt(o.available)} available · {fmt(o.held)} held ·{" "}
