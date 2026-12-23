@@ -454,6 +454,14 @@ async function handle(req: Request, res: Response) {
           422,
           "BULK_CAPACITY_UNVERIFIED",
         );
+        // Provider balance can fall after the pool was created. Release only
+        // uncommitted capacity, preserving held, reserved, and consumed units.
+        const adjusted = await d.one(
+          "update supply_pools set available=greatest(0,least(available,$2::numeric-held-reserved)),capacity=consumed+held+reserved+greatest(0,least(available,$2::numeric-held-reserved)),daily_cap=least(daily_cap,$2::numeric) where id=$1 and held+reserved<=$2::numeric and available+held+reserved>$2::numeric returning available",
+          v.poolId,
+          c.quota,
+        );
+        if (adjusted) c.available = adjusted.available;
         check(
           BigInt(c.available) + BigInt(c.held) + BigInt(c.reserved) <=
             BigInt(c.quota),
@@ -479,7 +487,11 @@ async function handle(req: Request, res: Response) {
           v.allowPayPerUse,
           v.allowBulk,
           v.minBulkRefAtomic,
-          v.dailyCapRefAtomic,
+          String(
+            BigInt(v.dailyCapRefAtomic) < BigInt(c.quota)
+              ? BigInt(v.dailyCapRefAtomic)
+              : BigInt(c.quota),
+          ),
           v.expiresAt,
           c.revision,
         );
