@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Box, Boxes, ChevronRight } from "lucide-react";
 type Offer = {
@@ -42,9 +43,9 @@ export default function Market() {
     <section className="market wrap" id="market">
       <div className="line">
         <h2>Market overview</h2>
-        <a className="textlink" href="/swap">
+        <Link className="textlink" href="/swap">
           View exchange <ArrowUpRight size={16} />
-        </a>
+        </Link>
       </div>
       <div className="marketTable">
         <div className="marketRow columnHead">
@@ -61,7 +62,8 @@ export default function Market() {
           <p>Loading verified offers…</p>
         ) : !models.length ? (
           <p>
-            No seller offers are active. <a href="/sell">List capacity →</a>
+            No seller offers are active.{" "}
+            <Link href="/sell">List capacity →</Link>
           </p>
         ) : (
           models.slice(0, 5).map((m, i) => {
@@ -82,7 +84,7 @@ export default function Market() {
               ).values(),
             ).reduce((a, b) => a + b, 0n);
             return (
-              <a
+              <Link
                 key={m}
                 href={"/swap?model=" + encodeURIComponent(m)}
                 className="marketRow"
@@ -106,7 +108,7 @@ export default function Market() {
                   {best ? <small>{(10000 - best) / 100}% off</small> : "—"}
                 </span>
                 <ChevronRight size={16} />
-              </a>
+              </Link>
             );
           })
         )}
