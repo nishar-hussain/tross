@@ -42,6 +42,7 @@ try {
   await login("BrowserSeller");
   await page.getByRole("link", { name: "Sell", exact: true }).click();
   assert.equal(await page.getByLabel("Public listing name").count(), 0);
+  await page.locator(".listingForm select").first().selectOption("controlled-demo");
   const keyField = page.getByLabel("Dedicated provider key");
   await keyField.fill("bad");
   await page.getByText(/Paste the complete API key/).waitFor();
