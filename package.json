@@ -12,6 +12,8 @@
     "check": "tsc --noEmit",
     "build": "next build apps/web --webpack",
     "db:migrate": "tsx packages/database/migrate.ts",
+    "db:reset:local": "tsx scripts/reset-platform.ts && pnpm db:migrate",
+    "db:reset:usdc": "TROSS_PROFILE=usdc node --env-file=.env.usdc --import tsx scripts/reset-platform.ts && TROSS_PROFILE=usdc node --env-file=.env.usdc --import tsx packages/database/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "demo": "tsx scripts/demo.ts",
     "stellar:deploy:registry": "cargo build --locked --manifest-path contracts/listing_registry/Cargo.toml --target wasm32v1-none --release && tsx scripts/deploy-registry.ts",
