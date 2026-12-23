@@ -1221,7 +1221,14 @@ export default function Exchange({ page }: { page: string }) {
                     await import("./wallet")
                       .then((kit) => kit.disconnect())
                       .catch(() => {});
-                    location.reload();
+                    M(false);
+                    generation.current++;
+                    D({
+                      offers: [],
+                      models: [],
+                      user: null,
+                      simulation: local,
+                    });
                   })
                 }
               >
@@ -1336,7 +1343,10 @@ export default function Exchange({ page }: { page: string }) {
             {walletStep || "Processing…"}
           </div>
         )}
-        {page === "Swap" ? (
+        {loading ||
+        (page === "Admin" && user?.admin && !data["admin/reconcile"]) ? (
+          <p role="status">Loading account…</p>
+        ) : page === "Swap" ? (
           <div className="grid">
             <section className="panel">
               <h2>
