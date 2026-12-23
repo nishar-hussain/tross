@@ -514,6 +514,7 @@ export default function Exchange({ page }: { page: string }) {
           ...(page === "Admin" && user.admin ? ["admin/reconcile"] : []),
         ].map(async (path) => (d[path] = await api(path))),
       );
+    if (request !== generation.current) return;
     const requested = new URLSearchParams(location.search).get("allocation");
     const found = d.allocations?.find(
       (a: any) => a.id === requested && a.state === "ACTIVE",
@@ -541,6 +542,12 @@ export default function Exchange({ page }: { page: string }) {
     }
   }
   useEffect(() => {
+    S("");
+    P("");
+    E("New key");
+    U(null);
+    if (!lookup(allocation)) J("");
+    M(false);
     setListingMessage("");
     probeStatus("");
     Attest(false);
@@ -561,7 +568,7 @@ export default function Exchange({ page }: { page: string }) {
   useEffect(() => {
     Origin(location.origin);
     if (requestedModel) A(requestedModel);
-    run(load);
+    load().catch(() => N("Connection interrupted. Retrying…"));
     const timer = setInterval(() => {
       if (!document.hidden)
         load().catch(() => N("Connection interrupted. Retrying…"));
@@ -574,6 +581,7 @@ export default function Exchange({ page }: { page: string }) {
     quantity: bulk ? units : undefined,
   });
   useEffect(() => {
+    if (page !== "Swap" || !model) return;
     let active = true;
     R(undefined);
     const t = setTimeout(
