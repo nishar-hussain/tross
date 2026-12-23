@@ -18,6 +18,7 @@ import {
 } from "./elevenlabs.ts";
 import https from "node:https";
 import { resolve4 } from "node:dns/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { env, demo } from "../database/index.ts";
@@ -83,7 +84,7 @@ export function failure(code: number, retry?: string) {
     ),
   );
 }
-async function call(
+async function callOnce(
   p: string,
   key: string,
   path:
@@ -251,6 +252,30 @@ async function call(
     if (e instanceof Fault) throw e;
     throw new Upstream(body ? "EXECUTION_UNKNOWN" : "TRANSIENT", !!body);
   }
+}
+export async function retryMetadata<T>(
+  operation: () => Promise<T>,
+  readOnly: boolean,
+): Promise<T> {
+  // Metadata reads cannot consume provider credits, so a short retry can
+  // recover from a dropped connection or temporary upstream 5xx response.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (
+        !readOnly ||
+        !(error instanceof Upstream) ||
+        error.code !== "TRANSIENT" ||
+        attempt === 2
+      )
+        throw error;
+      await sleep(250 * 2 ** attempt);
+    }
+  }
+}
+async function call(...args: Parameters<typeof callOnce>) {
+  return retryMetadata(() => callOnce(...args), args[3] === undefined);
 }
 export type Descriptor = {
   model: string;

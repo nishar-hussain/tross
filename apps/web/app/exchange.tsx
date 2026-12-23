@@ -112,6 +112,10 @@ async function api(path: string, body?: any, method = body ? "POST" : "GET") {
         "The plan changed. Refresh credits and verify the model again.",
       ACCESS_DENIED:
         "Check that your dedicated key has the required permissions.",
+      TRANSIENT:
+        "ElevenLabs did not respond reliably. Your key was not saved; wait a moment and try Verify API again.",
+      RATE_LIMITED:
+        "ElevenLabs is limiting requests right now. Wait a moment before trying Verify API again.",
       QUOTA_EXHAUSTED:
         "Provider quota exhausted. Check your subscription and key limits.",
       AUTH_INVALID: "Replace this key. The provider rejected it.",
