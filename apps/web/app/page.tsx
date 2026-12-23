@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -21,9 +22,9 @@ export default function Landing() {
             <a href="#how">How it works</a>
             <a href="#developers">Developers</a>
           </nav>
-          <a className="primary" href="/swap">
+          <Link className="primary" href="/swap">
             Open exchange <ArrowUpRight />
-          </a>
+          </Link>
         </div>
       </header>
       <section className="hero wrap">
@@ -41,12 +42,12 @@ export default function Landing() {
             reserve dedicated capacity.
           </p>
           <div className="actions">
-            <a className="primary" href="/swap">
+            <Link className="primary" href="/swap">
               Explore Platform <ArrowRight />
-            </a>
-            <a className="secondary" href="/sell">
+            </Link>
+            <Link className="secondary" href="/sell">
               Sell capacity <ArrowUpRight />
-            </a>
+            </Link>
           </div>
         </div>
         <Stack />
@@ -92,9 +93,9 @@ export default function Landing() {
             Save your route in Swap and use the same chat endpoint for
             individual requests and prepaid allocations.
           </p>
-          <a className="textlink" href="/swap">
+          <Link className="textlink" href="/swap">
             Get API credentials <ArrowRight size={16} />
-          </a>
+          </Link>
         </div>
         <div className="terminal">
           <div className="line">
@@ -121,7 +122,7 @@ export default function Landing() {
           Seller-listed capacity · Stellar Testnet assets have no monetary
           value.
         </p>
-        <a href="/swap">Open exchange ↗</a>
+        <Link href="/swap">Open exchange ↗</Link>
       </footer>
     </main>
   );
