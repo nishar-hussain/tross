@@ -1,3 +1,4 @@
+import { ExchangeSession } from "./exchange-session";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import "./style.css";
@@ -9,7 +10,9 @@ export const metadata = {
 export default function Root({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={GeistSans.variable + " " + GeistMono.variable}>
-      <body>{children}</body>
+      <body>
+        <ExchangeSession>{children}</ExchangeSession>
+      </body>
     </html>
   );
 }
