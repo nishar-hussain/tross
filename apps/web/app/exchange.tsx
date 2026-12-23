@@ -1749,9 +1749,9 @@ export default function Exchange({ page }: { page: string }) {
                   </p>
                 )}
                 {!allowed.length && (
-                  <a className="blue" href="/sell">
+                  <Link className="blue" href="/sell">
                     List capacity →
-                  </a>
+                  </Link>
                 )}
               </section>
             </div>
