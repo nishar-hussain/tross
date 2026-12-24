@@ -1488,7 +1488,7 @@ export default function Exchange({ page }: { page: string }) {
                 <span>
                   {bulk
                     ? "Single-seller reservation. Unused funds return at closure."
-                    : "Setup is free. Each call requires a separate fixed-price x402 authorization."}
+                    : "Setup is free. Each call needs a fixed-price x402 authorization from any supported payer wallet; it can differ from your Tross account wallet."}
                 </span>
               </p>
               {!user ? (
