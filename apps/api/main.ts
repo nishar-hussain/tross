@@ -247,14 +247,6 @@ async function handle(req: Request, res: Response) {
     return login(res, u.wallet);
   }
   if (get && p === "/me") return u;
-  if (get && p === "/payment-wallets")
-    return db.rows("select wallet from payment_wallets where owner=$1", owner);
-  if (del && parts[1] === "payment-wallets")
-    return db.rows(
-      "delete from payment_wallets where owner=$1 and wallet=$2 returning wallet",
-      owner,
-      id,
-    );
   if (parts[1] === "route-profiles") {
     if (get)
       return db.rows("select * from route_profiles where owner=$1", owner);
