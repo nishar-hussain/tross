@@ -528,7 +528,6 @@ export default function Exchange({ page }: { page: string }) {
             ? ["admin/verification/reviews"]
             : []),
           "seller/earnings",
-          "payment-wallets",
           ...(page === "Admin" && user.admin ? ["admin/reconcile"] : []),
         ].map(async (path) => (d[path] = await api(path))),
       );
@@ -2773,31 +2772,6 @@ export default function Exchange({ page }: { page: string }) {
                 <Link className="blue" href="/swap">
                   Configure route →
                 </Link>
-              </section>
-              <section className="panel">
-                <h3>
-                  <Wallet /> Payment wallets
-                </h3>
-                <p>{user.wallet}</p>
-                {data["payment-wallets"].map((w: any) => (
-                  <p key={w.wallet}>
-                    {w.wallet}{" "}
-                    <button
-                      onClick={() =>
-                        run(() =>
-                          api("payment-wallets/" + w.wallet, {}, "DELETE"),
-                        )
-                      }
-                    >
-                      Unlink
-                    </button>
-                  </p>
-                ))}
-                {!local && (
-                  <button onClick={() => run(() => wallet("payment-wallets"))}>
-                    Link payment wallet
-                  </button>
-                )}
               </section>
             </div>
             <div>
