@@ -1553,9 +1553,7 @@ export default function Exchange({ page }: { page: string }) {
                     />
                   )}
                   <button
-                    disabled={
-                      !best || !data.models.some((m: any) => m.model === model)
-                    }
+                    disabled={!data.models.some((m: any) => m.model === model)}
                     className="primary full"
                     onClick={() => run(configure)}
                   >
