@@ -69,6 +69,7 @@ export async function auth(path: string, req: Request, res: Response) {
   const domain = new URL(validateOrigin(req) ?? configured.origin).hostname;
   const scope = path.split("/")[1] + (user?.id || "");
   const wallet = req.body.wallet;
+  check(StrKey.isValidEd25519PublicKey(wallet), 422, "INVALID_WALLET");
   if (path.endsWith("challenge")) {
     const xdr = WebAuth.buildChallengeTx(
       signer,
