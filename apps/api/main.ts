@@ -178,7 +178,7 @@ async function handle(req: Request, res: Response) {
   }
   if (
     post &&
-    /^\/(auth|payment-wallets|payout-wallet)\/(challenge|verify)$/.test(p)
+    /^\/(auth|payout-wallet)\/(challenge|verify)$/.test(p)
   )
     return auth(p, req, res).catch((e) => {
       if (e instanceof Fault) throw e;
