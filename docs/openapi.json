@@ -236,64 +236,6 @@
         }
       }
     },
-    "/api/v1/payment-wallets/challenge": {
-      "post": {
-        "summary": "Challenge for delegated payment address",
-        "description": "Session",
-        "parameters": [],
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "default": {
-            "description": "Structured error"
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/payment-wallets/verify": {
-      "post": {
-        "summary": "Verify delegated payment wallet ownership",
-        "description": "Session",
-        "parameters": [],
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "default": {
-            "description": "Structured error"
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/keys/{id}": {
       "delete": {
         "summary": "Revoke owned key",
