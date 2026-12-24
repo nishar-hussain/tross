@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --import tsx scripts/dev.ts",
+    "dev": "TROSS_PROFILE=usdc node --import tsx scripts/dev.ts",
     "demo:usdc": "TROSS_PROFILE=usdc node --import tsx scripts/dev.ts",
     "api": "tsx apps/api/main.ts",
     "worker": "tsx apps/worker/main.ts",
