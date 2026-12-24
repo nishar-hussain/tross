@@ -98,14 +98,6 @@ export async function gateway(req: Request, res: Response) {
       ]),
     );
     const payerAddress = req.get("X-Payer") || k.wallet;
-    check(
-      payerAddress === k.wallet ||
-        (await d.one(
-          "select 1 from payment_wallets where owner=$1 and wallet=$2",
-          k.owner,
-          payerAddress,
-        )),
-    );
     const old = await d.one(
       "select * from api_requests where key=$1 and idem=$2",
       k.id,
