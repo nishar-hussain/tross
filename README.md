@@ -1,6 +1,6 @@
 # Tross API Exchange
 
-A two-sided API exchange with one scoped gateway key, pay-per-request quotes and prepaid allocations. Catalog models and offers are created by sellers. The default build uses **local simulated settlement** and a deterministic sandbox inference adapter. The deployed Testnet contract is separate. Simulation sends no payments and generates no chain hashes.
+A two-sided API exchange with one scoped gateway key, pay-per-request quotes and prepaid allocations. Catalog models and offers are created by sellers. The platform uses Stellar Testnet USDC for payments and the deployed Testnet contract for capacity purchases.
 
 [Implementation plan](IMPLEMENTATION_PLAN.md) · [Evidence and gaps](docs/STATUS.md) · [Landing](docs/landing.png) · [Swap](docs/swap.png) · [Mobile landing](docs/landing-mobile.png) · [Mobile Swap](docs/swap-mobile.png) · [Route inventory](docs/openapi.json)
 
@@ -8,17 +8,17 @@ A two-sided API exchange with one scoped gateway key, pay-per-request quotes and
 
 ## Run locally
 
-Use Node 24, pnpm 10 and a running Docker daemon. Ports 3000, 4000 and 55439 must be free. From the project root run
+Use Node 24, pnpm 10, a running Docker daemon, and the private `.env.testnet` signer configuration. Ports 3000, 4000 and 55440 must be free. From the project root run
 
 ```sh
 pnpm install --frozen-lockfile && pnpm dev
 ```
 
-This generates a private local configuration on first launch, starts PostgreSQL 19, applies SQL, launches the API and worker, and serves [Tross](http://localhost:3000). In development, localhost and 127.0.0.1 work on the configured port. Sign in again if you switch hosts. Keep the database volume and .env together. The vault key is required to decrypt existing records. Use Stellar Wallets Kit with Freighter (Varial) or xBull to sign the Stellar Testnet challenge. For x402 authorization choose Freighter. LOCAL_DEMO controls simulated settlement and sandbox provisioning. Admin access requires the verified wallet matching ADMIN_ADDRESS. Test scripts sign challenges with isolated test identities under .local/wallets. Never expose the local simulator to a public network.
+This creates `.env.usdc` from `.env.testnet` when needed, starts the separate PostgreSQL database, applies SQL, launches the API and worker, and serves [Tross](http://localhost:3000). The API health response must report `simulation:false`. Sign in with Stellar Wallets Kit using Freighter or xBull. For x402 authorization choose Freighter. Test scripts may use isolated simulated databases, but the platform launcher always uses Stellar Testnet.
 
-### Stellar Testnet USDC demo
+### Stellar Testnet USDC
 
-Run `npm run demo:usdc` after stopping the local dev server. This command creates a private `.env.usdc` from the already deployed contract and signer keys in `.env.testnet`, starts a separate PostgreSQL database on port 55440, and serves the app at http://localhost:3000. Its API health response must report `"simulation":false`. Pay per use uses Stellar Testnet USDC through x402. Capacity purchases use the deployed USDC escrow contract. The app and database are separate from the local simulation.
+Run `pnpm dev`. It starts the Testnet profile and a separate PostgreSQL database on port 55440. Pay per use uses Stellar Testnet USDC through x402. Capacity purchases use the deployed USDC escrow contract.
 
 Use two different Freighter Testnet wallets for seller and buyer. The buyer must hold Testnet USDC and enough Testnet XLM for wallet fees. The seller needs Testnet XLM to publish a listing. Create and verify a seller credential in Sell, sign and publish a listing, then connect the buyer wallet in Swap and create buyer API credentials. Send requests from an application using the documented endpoint and x402 client. For capacity purchases, sign the deposit transaction in the buyer wallet. Check the transaction hashes and balances in Stellar Testnet before treating any payment as complete. The controlled provider still returns deterministic demonstration responses, while payment settlement is on Testnet.
 
