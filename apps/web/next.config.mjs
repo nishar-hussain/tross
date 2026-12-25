@@ -1,4 +1,7 @@
 export default {
+  // Vercel's project root is the repository root, while this app lives in
+  // apps/web. Keep the build output where Vercel's Next.js builder expects it.
+  distDir: "../../.next",
   devIndicators: false,
   allowedDevOrigins: ["127.0.0.1"],
   async rewrites() {
