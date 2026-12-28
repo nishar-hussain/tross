@@ -7,6 +7,7 @@
     "demo:usdc": "TROSS_PROFILE=usdc node --import tsx scripts/dev.ts",
     "api": "tsx apps/api/main.ts",
     "worker": "tsx apps/worker/main.ts",
+    "start:hosted": "node --import tsx scripts/hosted.ts",
     "web": "next dev apps/web --webpack -H 127.0.0.1",
     "test": "tsx --test scripts/*.test.ts",
     "check": "tsc --noEmit",

@@ -805,7 +805,7 @@ const app = await NestFactory.create(App, { logger: ["error", "warn"] });
 await guard();
 await ready();
 await app.listen(
-  Number(env.API_PORT || 4000),
+  Number(env.API_PORT || env.PORT || 4000),
   demo || ["localhost", "127.0.0.1"].includes(new URL(env.WEB_ORIGIN!).hostname)
     ? "127.0.0.1"
     : "0.0.0.0",

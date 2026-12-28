@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { pool, demo, env, guard } from "./index.ts";
 await pool.query(
-  "begin;" +
+  // Serialize concurrent migrations, such as overlapping hosted deploys.
+  "begin;select pg_advisory_xact_lock(170343);" +
     readFileSync(new URL("./schema.sql", import.meta.url), "utf8") +
     readFileSync(
       new URL(

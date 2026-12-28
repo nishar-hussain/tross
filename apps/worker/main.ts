@@ -235,7 +235,10 @@ async function tick() {
 await guard();
 const lock = await pool.connect();
 lock.on("error", () => process.exit(1));
-if (demo && process.argv.includes("--standby")) {
+if (
+  (demo && process.argv.includes("--standby")) ||
+  process.argv.includes("--wait-for-lock")
+) {
   // Wait behind a standalone worker and take over only when its session ends.
   console.log("Waiting for the Tross worker lock…");
   await lock.query("select pg_advisory_lock(170341)");

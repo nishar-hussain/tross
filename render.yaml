@@ -1,0 +1,63 @@
+databases:
+  - name: tross-db
+    plan: free
+    region: singapore
+    databaseName: tross
+    ipAllowList: []
+
+services:
+  - type: web
+    name: tross-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npx --yes pnpm@10.33.0 install --frozen-lockfile --prod
+    startCommand: node --import tsx scripts/hosted.ts
+    healthCheckPath: /health/live
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tross-db
+          property: connectionString
+      - key: LOCAL_DEMO
+        value: "false"
+      - key: WEB_ORIGIN
+        value: https://tross-nine.vercel.app
+      - key: STELLAR_NETWORK
+        value: stellar:testnet
+      - key: STELLAR_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: STELLAR_USDC_CONTRACT_ID
+        value: CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+      - key: CAPACITY_ESCROW_CONTRACT_ID
+        value: CC5TTAJ6L5JJML3LOFABXPF74BNL4XQV5CJHVCTEZVLWDZLNLFCEXA32
+      - key: X402_ENABLED
+        value: "true"
+      - key: X402_MAX_TRANSACTION_FEE_STROOPS
+        value: "200000"
+      - key: ELEVENLABS_ENABLED
+        value: "true"
+      - key: OPENROUTER_ENABLED
+        value: "false"
+      - key: SANDBOX_ENABLED
+        value: "false"
+      - key: ENABLE_GENERIC_ADAPTERS
+        value: "false"
+      - key: VAULT_KEY
+        sync: false
+      - key: FINGERPRINT_KEY
+        sync: false
+      - key: ADMIN_ADDRESS
+        sync: false
+      - key: AUTH_SECRET
+        sync: false
+      - key: OPERATOR_SECRET
+        sync: false
+      - key: TREASURY_SECRET
+        sync: false
+      - key: FACILITATOR_SECRET
+        sync: false

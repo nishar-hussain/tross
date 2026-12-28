@@ -82,6 +82,10 @@ Run pnpm reconcile to compare journals, inventory and escrow. Investigate all di
 
 For hosted rehearsal use the backend and frontend targets in infra/Dockerfile, separate API and worker processes, a single TLS origin, private PostgreSQL and a secret manager. Run pnpm db:migrate before starting either backend process. Use pnpm worker as the worker command. Back up the database and vault material separately before migrations. On failure pause sales, restore the previous compatible application, reconcile chain activity since the backup and apply a forward fix. The hosted deployment is unverified.
 
+### Render free plan
+
+`render.yaml` creates one free Postgres database and one free web service. The web service runs `scripts/hosted.ts`, which migrates the database and then runs the API and worker in one process. The controlled sandbox provider is disabled there, so only real providers such as ElevenLabs can be listed and prepaid capacity is unavailable. The free service sleeps after 15 minutes without traffic, and the worker pauses with it. The free database expires after 30 days. After deploying, set `API_INTERNAL_URL` on Vercel to the Render URL and redeploy the frontend.
+
 ## Verification
 
 Use a disposable local demo database for integration checks. Start the API with LISTING_FIXTURES=true only for these automated simulations. The flag requires local demo mode and bypasses Testnet publication for fixture users. Keep it unset during manual wallet use. These scripts create test data, modify their own sandbox quota and force expiry. Keep API, worker and web running. Run the production build separately from the development server.

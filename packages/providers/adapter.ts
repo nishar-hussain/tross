@@ -25,7 +25,7 @@ import { env, demo } from "../database/index.ts";
 import { check, Fault, units } from "../shared/core.ts";
 export const sandbox = "controlled-demo";
 export const enabled = (p: string) =>
-  p === sandbox ||
+  (p === sandbox && env.SANDBOX_ENABLED !== "false") ||
   (p === "elevenlabs" &&
     env.ELEVENLABS_ENABLED === "true" &&
     (env.WEB_ORIGIN?.startsWith("https://") ||
