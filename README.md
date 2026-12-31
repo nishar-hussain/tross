@@ -183,10 +183,6 @@ pnpm build:contract
 - [Verified contract settings](docs/testnet.json)
 - [Escrow deployment transaction](https://stellar.expert/explorer/testnet/tx/b277eaf7100e7b7519b69f32caa09a6df45c9f4bf39a0956330df63ac1cdd232)
 - [Stellar x402 integration guide](https://developers.stellar.org/docs/build/agentic-payments/x402/quickstart-guide)
-- [Implementation evidence](docs/STATUS.md)
-- [Testnet payment, payout, and refund evidence](docs/UNIVERSAL_VERIFICATION_STATUS.md)
-- [Verification checklist and recovery](docs/VERIFICATION_PLAN.md)
-- [Original implementation plan](IMPLEMENTATION_PLAN.md)
 - [Route inventory](docs/openapi.json)
 
 `pnpm stellar:verify` performs a read-only settings check. Run `pnpm stellar:deploy:testnet` only for an intended test deployment. Never commit `.env.testnet` or `.env.usdc`. Testnet resets can invalidate deployed addresses.
