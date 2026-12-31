@@ -1,0 +1,5 @@
+locator.waitFor: Timeout 20000ms exceeded.
+Call log:
+  - waiting for getByText('b2f2a637').first() to be visible
+
+    at <anonymous> (/Users/jaannisharhussain/tross/demo-video/recapture.mts:386:67)

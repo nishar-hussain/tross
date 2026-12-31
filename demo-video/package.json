@@ -1,0 +1,20 @@
+{
+  "name": "demo-video",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.33.0",
+  "dependencies": {
+    "@remotion/cli": "^4.0.553",
+    "@remotion/media": "^4.0.553",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "^4.0.553"
+  }
+}

@@ -1,0 +1,8 @@
+locator.waitFor: Error: strict mode violation: getByText('Hackathon route') resolved to 2 elements:
+    1) <b>Hackathon route · ACTIVE</b> aka getByText('Hackathon route · ACTIVE').first()
+    2) <b>Hackathon route · ACTIVE</b> aka getByText('Hackathon route · ACTIVE').nth(1)
+
+Call log:
+  - waiting for getByText('Hackathon route') to be visible
+
+    at <anonymous> (/Users/jaannisharhussain/tross/demo-video/capture.ts:221:43)
